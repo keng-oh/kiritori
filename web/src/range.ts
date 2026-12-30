@@ -79,7 +79,9 @@ export function overviewEnd(duration: number, view: View): number {
 }
 
 /** 上の段の枠を動かす。hasOverview な長さだけを渡す。 */
-export function moveView(min: number, start: number, end: number, duration: number) {
+export function moveView(
+  min: number, start: number, end: number, duration: number,
+): { view: View; start: number; end: number } {
   const at = Math.max(0, Math.min(min, duration - VIEW));
   const length = end - start;
   // 前後どちらにも調整できるように、長さを保って枠の中央に置く

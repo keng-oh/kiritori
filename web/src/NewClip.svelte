@@ -117,6 +117,7 @@
     start = formatTime(moved.start);
     end = formatTime(moved.end);
     view = moved.view;
+    viewDuration = duration;
     edited(false);
     return moved.view.min;
   }
