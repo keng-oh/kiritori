@@ -3,8 +3,8 @@
   var player = null, currentId = null, apiReady = false;
   var duration = 0;      // 動画の長さ（秒）。0 は不明
   var auto = false;      // 自動で入れた 0 と 30 がまだ触られていない
-  var range = null;      // スライダーに表示している範囲。一度も正しい区間になっていなければ null
-  var rangeDuration = 0; // range を決めたときの duration
+  var view = null;       // スライダーに表示している範囲。一度も正しい区間になっていなければ null
+  var viewDuration = 0;  // view を決めたときの duration
   var startSlider = $('start-slider'), endSlider = $('end-slider');
 
   // internal/youtube.ParseVideoID と同じ規則（最終判断はサーバー側）
@@ -28,43 +28,49 @@
     return v === '' ? NaN : Number(v);
   }
 
-  function addText(parent, tag, className, text) {
-    var el = document.createElement(tag);
+  function addText(parent, className, text) {
+    var el = document.createElement('span');
     el.className = className;
     el.textContent = text;
     parent.appendChild(el);
   }
 
-  function showLength(start, end, problem) {
-    var box = $('length');
-    box.textContent = '';
-    if (currentId === null && $('start').value === '' && $('end').value === '') return;
-    box.appendChild(document.createTextNode('切り抜きの長さ: '));
+  function lengthContent(start, end, problem) {
+    var content = document.createElement('p');
+    if (currentId === null && $('start').value === '' && $('end').value === '') return content;
+    content.appendChild(document.createTextNode('切り抜きの長さ: '));
     if (Number.isInteger(start) && Number.isInteger(end) && start >= 0) {
-      addText(box, 'span', 'seconds', (end - start) + '秒');
+      addText(content, 'seconds', (end - start) + '秒');
     } else {
-      box.appendChild(document.createTextNode('-'));
+      content.appendChild(document.createTextNode('-'));
     }
-    if (problem) addText(box, 'span', 'error', '（' + problem + '）');
-    if (duration && end > duration) addText(box, 'span', 'error', '（動画の長さを超えています）');
+    if (problem) addText(content, 'error', '（' + problem + '）');
+    if (duration && end > duration) addText(content, 'error', '（動画の長さを超えています）');
+    return content;
   }
 
-  function drawSlider(start, end, shown) {
+  // #length は aria-live なので、内容が変わらないときは書き換えない（読み上げが重なる）
+  function showLength(start, end, problem) {
+    var box = $('length'), content = lengthContent(start, end, problem);
+    if (box.innerHTML !== content.innerHTML) box.replaceChildren.apply(box, content.childNodes);
+  }
+
+  function drawSlider(start, end, view) {
     [[startSlider, start], [endSlider, end]].forEach(function (pair) {
       var slider = pair[0];
-      slider.min = shown.min;
-      slider.max = shown.max;
+      slider.min = view.min;
+      slider.max = view.max;
       slider.value = pair[1];
       slider.setAttribute('aria-valuetext', ClipRange.format(pair[1]));
     });
-    var width = shown.max - shown.min;
-    var ratio = function (v) { return Math.max(0, Math.min(1, (v - shown.min) / width)); };
+    var width = view.max - view.min;
+    var ratio = function (v) { return Math.max(0, Math.min(1, (v - view.min) / width)); };
     $('slider').style.setProperty('--from', ratio(start));
     $('slider').style.setProperty('--to', ratio(end));
     // つまみが右端で重なっても開始側をつかめるようにする
-    startSlider.classList.toggle('front', start > (shown.min + shown.max) / 2);
-    $('view-min').textContent = ClipRange.format(shown.min);
-    $('view-max').textContent = ClipRange.format(shown.max);
+    startSlider.classList.toggle('front', start > (view.min + view.max) / 2);
+    $('view-min').textContent = ClipRange.format(view.min);
+    $('view-max').textContent = ClipRange.format(view.max);
   }
 
   // 入力欄の値に表示を合わせる。recenter なら必要に応じて表示範囲を取り直す。
@@ -75,17 +81,17 @@
     startSlider.disabled = endSlider.disabled = problem !== '';
     if (problem) {
       // 位置と表示範囲はそのまま。まだ一度も正しくなければ両端に置く
-      if (!range) {
-        var max = Math.min(duration || 180, 180);
-        drawSlider(0, max, { min: 0, max: max });
+      if (!view) {
+        var initial = ClipRange.initialView(duration);
+        drawSlider(initial.min, initial.max, initial);
       }
       return;
     }
     if (recenter) {
-      range = ClipRange.view(start, end, duration, duration === rangeDuration ? range : null);
-      rangeDuration = duration;
+      view = ClipRange.view(start, end, duration, duration === viewDuration ? view : null);
+      viewDuration = duration;
     }
-    drawSlider(start, end, range);
+    drawSlider(start, end, view);
   }
 
   function readDuration() {
@@ -172,7 +178,7 @@
     else player.playVideo();
   });
   $('preview').addEventListener('click', function () {
-    var st = Number($('start').value), en = Number($('end').value);
+    var st = num('start'), en = num('end');
     if (!player || isNaN(st) || isNaN(en) || en <= st) return;
     player.loadVideoById({ videoId: currentId, startSeconds: st, endSeconds: en });
   });

@@ -44,6 +44,11 @@ var ClipRange = (function () {
 
   function startFor(end) { return Math.max(0, end - DEFAULT_CLIP); }
 
+  // まだ一度も正しい区間になっていないときの表示範囲
+  function initialView(duration) {
+    return { min: 0, max: Math.min(duration || VIEW, VIEW) };
+  }
+
   // スライダーに表示する範囲。isValid な区間だけを渡す。
   function view(start, end, duration, current) {
     var limit = duration ? Math.max(duration, end) : Infinity;
@@ -68,6 +73,6 @@ var ClipRange = (function () {
   return {
     moveStart: moveStart, moveEnd: moveEnd, problem: problem, isValid: isValid,
     startAt: startAt, endAt: endAt, endFor: endFor, startFor: startFor,
-    view: view, format: format,
+    initialView: initialView, view: view, format: format,
   };
 })();
