@@ -1096,6 +1096,14 @@ describe('「戻る」で作成画面に戻る', () => {
 });
 
 describe('上の段（動画全体のシークバー）', () => {
+  test('2 本のバーが何かを、時刻の行の中央に出す', async () => {
+    await loaded();
+    await duration(7200);
+    const row = (id: string) => [...$(id).parentElement!.children].map((el) => el.textContent?.trim());
+    expect(row('overview-min')).toEqual(['0:00', '動画全体', '2:00:00']);
+    expect(row('view-min')).toEqual(['0:00', '細かく調整', '2:00']);
+  });
+
   const bar = () => $<HTMLInputElement>('overview-slider');
   const barShown = () => shown(document.getElementById('overview-slider'));
   // 枠の位置・全体の終わり・読み上げ・両端の時刻
