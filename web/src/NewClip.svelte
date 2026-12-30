@@ -3,6 +3,7 @@
   import ClipLength from './ClipLength.svelte';
   import RangeSlider from './RangeSlider.svelte';
   import * as range from './range';
+  import { formatTime, parseTime } from './time';
   import { parseVideoId } from './videoId';
   import { loadYouTube } from './youtube';
 
@@ -17,11 +18,9 @@
   const initial = untrack((): Values => saved ?? props);
 
   // ---- 入力欄の値 ----
-  // 開始と終了は、数値の入力欄を bind すると number になり、空欄は null になる
-  type InputValue = string | number | null;
   let url = $state(initial.url);
-  let start = $state<InputValue>(initial.start);
-  let end = $state<InputValue>(initial.end);
+  let start = $state(initial.start);
+  let end = $state(initial.end);
   let title = $state(initial.title);
 
   // ---- 読み込んだ動画 ----
@@ -31,11 +30,43 @@
   let auto = false; // 自動で入れた 0 と 30 がまだ触られていない
 
   // ---- 区間 ----
-  // Number('') は 0 になるので、空欄は NaN にする
-  const toNumber = (v: InputValue) => (v === null || v === '' ? NaN : Number(v));
-  const startSec = $derived(toNumber(start));
-  const endSec = $derived(toNumber(end));
-  const problem = $derived(range.problem(startSec, endSec));
+  // 空欄と読めない値は、どちらも NaN になる
+  const startSec = $derived(parseTime(start));
+  const endSec = $derived(parseTime(end));
+  const valid = $derived(range.isValid(startSec, endSec));
+  // 空欄は NaN ではなく文字列で見分ける。読めない値は、空とみなして書き換えない
+  const isBlank = (value: string) => value.trim() === '';
+
+  // 最後に欄を離れたときの値
+  let leftStart = $state(initial.start);
+  let leftEnd = $state(initial.end);
+
+  // 画面に出す理由
+  const problem = $derived.by(() => {
+    if (isBlank(start) || isBlank(end)) return '開始と終了を入力してください';
+    if (isNaN(startSec) || isNaN(endSec)) {
+      // 打っている途中の値には出さない。1文字ごとに読み上げられるのを防ぐ
+      const left = (isNaN(startSec) && start === leftStart) || (isNaN(endSec) && end === leftEnd);
+      return left ? '開始と終了は 1:21:32 の形で入力してください' : '';
+    }
+    return range.problem(startSec, endSec);
+  });
+
+  // ---- 欄を離れたとき ----
+  // 読めた値は 1:21:32 の形に直し、読めない値は残す
+  function tidy(value: string): string {
+    const sec = parseTime(value);
+    return isNaN(sec) ? value : formatTime(sec);
+  }
+
+  // フォームの change より先に呼ばれるので、直した値が履歴に残る
+  function leaveStart() {
+    start = leftStart = tidy(start);
+  }
+
+  function leaveEnd() {
+    end = leftEnd = tidy(end);
+  }
 
   // ---- スライダー ----
   // 区間が正しくない間、つまみと表示範囲は最後に正しかった位置に残す
@@ -48,7 +79,7 @@
   // 区間や動画の長さを変えたあとに呼ぶ。正しい区間だけをスライダーに写す。
   // recenter なら必要に応じて表示範囲を取り直す
   function syncSlider(recenter: boolean) {
-    if (problem) return;
+    if (!valid) return;
     lastValid = { start: startSec, end: endSec };
     if (recenter) {
       view = range.view(startSec, endSec, duration, duration === viewDuration ? view : null);
@@ -65,13 +96,13 @@
 
   // つまみを動かしている最中は表示範囲を取り直さない。返すのは、実際に採用した値
   function moveStartThumb(value: number): number {
-    start = range.moveStart(value, endSec);
+    start = formatTime(range.moveStart(value, endSec));
     edited(false);
     return startSec;
   }
 
   function moveEndThumb(value: number): number {
-    end = range.moveEnd(value, startSec);
+    end = formatTime(range.moveEnd(value, startSec));
     edited(false);
     return endSec;
   }
@@ -81,7 +112,7 @@
   // pagehide だけにしないのは、再読み込みでは pagehide での保存が残らないため。
   // スライダーを動かしている間は呼ばない（replaceState の回数を制限するブラウザがある）
   function save() {
-    const values: Values = { url, start: String(start ?? ''), end: String(end ?? ''), title };
+    const values: Values = { url, start, end, title };
     // エラー画面の URL は POST 先の /clips で、GET すると 405 になるので、/new に替える
     history.replaceState(values, '', '/new');
   }
@@ -122,10 +153,10 @@
     if (!id || id === videoId || !apiReady) return;
     videoId = id;
     duration = 0;
-    if (isNaN(startSec) && isNaN(endSec)) auto = true;
+    if (isBlank(start) && isBlank(end)) auto = true;
     if (auto) {
-      start = 0;
-      end = range.endFor(0, 0);
+      start = formatTime(0);
+      end = formatTime(range.endFor(0, 0));
       save();
     }
     syncSlider(true);
@@ -146,7 +177,7 @@
     if (!d || d === duration) return;
     duration = d;
     if (auto) {
-      end = range.endFor(0, duration);
+      end = formatTime(range.endFor(0, duration));
       save();
     }
     syncSlider(true);
@@ -155,16 +186,16 @@
   // ---- ボタン ----
   function setStartHere() {
     if (!player) return;
-    start = range.startAt(player.getCurrentTime(), duration);
-    if (!range.isValid(startSec, endSec)) end = range.endFor(startSec, duration);
+    start = formatTime(range.startAt(player.getCurrentTime(), duration));
+    if (!valid) end = formatTime(range.endFor(startSec, duration));
     edited(true);
     save();
   }
 
   function setEndHere() {
     if (!player) return;
-    end = range.endAt(player.getCurrentTime(), duration);
-    if (!range.isValid(startSec, endSec)) start = range.startFor(endSec);
+    end = formatTime(range.endAt(player.getCurrentTime(), duration));
+    if (!valid) start = formatTime(range.startFor(endSec));
     edited(true);
     save();
   }
@@ -199,21 +230,21 @@
     <button type="button" id="forward5" hidden={!loaded} onclick={() => seekBy(5)}>5秒進む</button>
   </div>
   <div hidden={!loaded}>
-    <RangeSlider view={shownView} start={thumbs.start} end={thumbs.end} disabled={problem !== ''}
+    <RangeSlider view={shownView} start={thumbs.start} end={thumbs.end} disabled={!valid}
       onStartThumbMove={moveStartThumb} onEndThumbMove={moveEndThumb} onThumbRelease={() => syncSlider(true)} />
   </div>
   <div class="times">
     <div>
-      <label>開始（秒）<input type="number" name="start" id="start" min="0" bind:value={start} oninput={() => edited(true)} required></label>
+      <label>開始時間<input type="text" name="start" id="start" autocomplete="off" placeholder="0:00" bind:value={start} oninput={() => edited(true)} onchange={leaveStart} required></label>
       <button type="button" id="set-start" hidden={!loaded} onclick={setStartHere}>再生位置を開始にする</button>
     </div>
     <div>
-      <label>終了（秒）<input type="number" name="end" id="end" min="1" bind:value={end} oninput={() => edited(true)} required></label>
+      <label>終了時間<input type="text" name="end" id="end" autocomplete="off" placeholder="0:00" bind:value={end} oninput={() => edited(true)} onchange={leaveEnd} required></label>
       <button type="button" id="set-end" hidden={!loaded} onclick={setEndHere}>再生位置を終了にする</button>
     </div>
   </div>
-  <p class="hint">長さは1〜60秒です。</p>
-  <ClipLength start={startSec} end={endSec} {problem} {duration} empty={!loaded && isNaN(startSec) && isNaN(endSec)} />
+  <p class="hint">長さは1〜60秒です。時間は 1:21:32 のように入力します（秒だけでも入力できます）。</p>
+  <ClipLength start={startSec} end={endSec} {problem} {duration} empty={!loaded && isBlank(start) && isBlank(end)} />
   <button type="button" id="preview" hidden={!loaded} onclick={preview}>この範囲をプレビュー</button>
   <label>クリップのタイトル
     <input type="text" name="title" maxlength="100" bind:value={title} required>

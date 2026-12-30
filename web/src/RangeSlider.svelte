@@ -1,5 +1,6 @@
 <script lang="ts">
-  import * as range from './range';
+  import type * as range from './range';
+  import { formatTime } from './time';
 
   type Props = {
     view: range.View;
@@ -25,10 +26,10 @@
   <!-- value が先だと古い max で切り詰められるので、min → max → value の順に書く。
        front: つまみが右端で重なっても開始側をつかめるようにする -->
   <input type="range" id="start-slider" step="1" aria-label="開始" class={{ front: start > (view.min + view.max) / 2 }}
-    min={view.min} max={view.max} value={start} aria-valuetext={range.format(start)} {disabled}
+    min={view.min} max={view.max} value={start} aria-valuetext={formatTime(start)} {disabled}
     oninput={(e) => drag(e.currentTarget, onStartThumbMove)} onchange={onThumbRelease}>
   <input type="range" id="end-slider" step="1" aria-label="終了"
-    min={view.min} max={view.max} value={end} aria-valuetext={range.format(end)} {disabled}
+    min={view.min} max={view.max} value={end} aria-valuetext={formatTime(end)} {disabled}
     oninput={(e) => drag(e.currentTarget, onEndThumbMove)} onchange={onThumbRelease}>
 </div>
-<div class="range-ends"><span id="view-min">{range.format(view.min)}</span><span id="view-max">{range.format(view.max)}</span></div>
+<div class="range-ends"><span id="view-min">{formatTime(view.min)}</span><span id="view-max">{formatTime(view.max)}</span></div>

@@ -14,17 +14,14 @@ export function moveEnd(value: number, start: number): number {
   return Math.min(Math.max(value, start + 1), start + MAX_CLIP);
 }
 
-/** 区間が正しくない理由。正しければ空文字。 */
-export function problem(start: number, end: number): string {
-  if (isNaN(start) || isNaN(end)) return '開始と終了を入力してください';
-  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0) return '開始と終了は0以上の整数にしてください';
+export function isValid(start: number, end: number): boolean {
   const len = end - start;
-  if (len < 1 || len > MAX_CLIP) return '1〜60秒にしてください';
-  return '';
+  return Number.isInteger(start) && Number.isInteger(end) && start >= 0 && len >= 1 && len <= MAX_CLIP;
 }
 
-export function isValid(start: number, end: number): boolean {
-  return problem(start, end) === '';
+/** 読めた区間が正しくない理由。正しければ空文字。空欄と読めない値の理由は画面側で決める。 */
+export function problem(start: number, end: number): string {
+  return isValid(start, end) ? '' : '1〜60秒にしてください';
 }
 
 // duration は動画の長さ（秒）。0 は不明。
@@ -69,12 +66,4 @@ export function view(start: number, end: number, duration: number, current?: Vie
   const centered = Math.floor((start + end - width) / 2);
   const min = Math.max(0, Math.min(centered, limit - width));
   return { min, max: min + width };
-}
-
-/** 80 -> "1:20"、3723 -> "1:02:03" */
-export function format(sec: number): string {
-  const h = Math.floor(sec / 3600);
-  const m = Math.floor(sec / 60) % 60;
-  const two = (n: number) => String(n).padStart(2, '0');
-  return (h ? `${h}:${two(m)}` : String(m)) + `:${two(sec % 60)}`;
 }

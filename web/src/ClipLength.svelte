@@ -1,6 +1,6 @@
 <script lang="ts">
   type Props = {
-    start: number; // 空欄は NaN
+    start: number; // 空欄と読めない値は NaN
     end: number;
     problem: string;
     duration: number;
