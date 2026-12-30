@@ -265,9 +265,8 @@ func TestFocusVisible(t *testing.T) {
 			if d[0] != "outline" {
 				continue
 			}
-			if f := strings.Fields(d[1]); len(f) == 0 || f[0] == "none" || f[0] == "0" || f[0] == "0px" {
-				t.Errorf("%s { outline: %s } hides the focus ring", selectors, d[1])
-			} else {
+			// 枠を input ではなくつまみに付けるとき、input 側は none になるので、none 自体は許す
+			if f := strings.Fields(d[1]); len(f) > 0 && f[0] != "none" && f[0] != "0" && f[0] != "0px" {
 				visible = true
 			}
 		}
