@@ -554,7 +554,6 @@ describe('入力欄とスライダーの連動', () => {
     expect(thumbs()).toEqual(['150', '180']);
     expect(times()).toEqual(['2:30', '3:00']);
   });
-
 });
 
 describe('入力した時間の表記', () => {
@@ -748,6 +747,16 @@ describe('正しくない区間', () => {
     expect(times()).toEqual(['40', '10']);
   });
 
+  test.each([
+    ['', '1:99'],
+    ['1:5', ''],
+  ])('片方が空なら、もう片方が読めなくても、空の理由を先に出す (%j, %j)', async (start, end) => {
+    await render();
+    await enter('start', start);
+    await enter('end', end);
+    expect(length()).toBe(EMPTY);
+  });
+
   test('動画を読み込む前でも、片方を打てば理由が出る', async () => {
     await render();
     await enter('start', '5');
@@ -823,6 +832,15 @@ describe('動画の長さ', () => {
     await duration(600);
     expect(times()).toEqual(['0:00', '0:30']);
     expect(ends()).toEqual(['0:00', '3:00']);
+  });
+
+  test.each(['1:', '1:99'])('自動で入った後に打った読めない値 %j は、長さが分かっても動画を替えても残る', async (v) => {
+    await loaded();
+    await input(field('end'), v);
+    await duration(15);
+    expect(times()).toEqual(['0:00', v]);
+    await input(field('url'), url(B));
+    expect(times()).toEqual(['0:00', v]);
   });
 
   test.each<[string, () => Promise<void>, string[]]>([
@@ -969,6 +987,21 @@ describe('「戻る」で作成画面に戻る', () => {
     await enter('end', '81:52');
     await comeBack();
     expect(times()).toEqual(['1:21:32', '1:21:52']);
+  });
+
+  test.each(['start', 'end'] as const)('%s だけを直しても、直した表記が保存される', async (name) => {
+    await render();
+    await enter(name, '４８９２');
+    await comeBack();
+    expect(field(name).value).toBe('1:21:32');
+  });
+
+  test('欄にいるままページを離れても、打った文字がそのまま残る', async () => {
+    await render();
+    await input(field('start'), '81:3');
+    window.dispatchEvent(new Event('pagehide'));
+    await comeBack();
+    expect(field('start').value).toBe('81:3');
   });
 
   test('読めない値もそのまま戻り、理由が出る', async () => {
