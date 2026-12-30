@@ -21,8 +21,9 @@
 </script>
 
 <div class="overview" style:--frame={String(width / total)}>
-  <!-- value が先だと古い max で切り詰められるので、min → max → value の順に書く -->
-  <input type="range" id="overview-slider" step="1" aria-label="表示する範囲"
+  <!-- value が先だと古い max で切り詰められるので、min → max → value の順に書く。
+       autocomplete="off" は RangeSlider と同じ理由 -->
+  <input type="range" id="overview-slider" step="1" autocomplete="off" aria-label="表示する範囲"
     min="0" max={total - width} value={view.min} aria-valuetext="{formatTime(view.min)} から {formatTime(view.max)}" {disabled}
     oninput={(e) => drag(e.currentTarget)} onchange={onRelease}>
 </div>

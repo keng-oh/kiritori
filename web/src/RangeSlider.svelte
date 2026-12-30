@@ -24,11 +24,12 @@
 
 <div class="slider" id="slider" style:--from={String(ratio(start))} style:--to={String(ratio(end))}>
   <!-- value が先だと古い max で切り詰められるので、min → max → value の順に書く。
+       autocomplete="off" が無いと、「戻る」で Chromium が値を復元するとき、後から出る上の段の分だけずれて別のつまみに入る。
        front: つまみが右端で重なっても開始側をつかめるようにする -->
-  <input type="range" id="start-slider" step="1" aria-label="開始" class={{ front: start > (view.min + view.max) / 2 }}
+  <input type="range" id="start-slider" step="1" autocomplete="off" aria-label="開始" class={{ front: start > (view.min + view.max) / 2 }}
     min={view.min} max={view.max} value={start} aria-valuetext={formatTime(start)} {disabled}
     oninput={(e) => drag(e.currentTarget, onStartThumbMove)} onchange={onThumbRelease}>
-  <input type="range" id="end-slider" step="1" aria-label="終了"
+  <input type="range" id="end-slider" step="1" autocomplete="off" aria-label="終了"
     min={view.min} max={view.max} value={end} aria-valuetext={formatTime(end)} {disabled}
     oninput={(e) => drag(e.currentTarget, onEndThumbMove)} onchange={onThumbRelease}>
 </div>
