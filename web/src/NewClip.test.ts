@@ -329,7 +329,7 @@ describe('動画の読み込み', () => {
     for (const el of playerParts()) expect(shown(el), el?.id).toBe(true);
     expect(times()).toEqual(['0:00', '0:30']);
     expect(thumbs()).toEqual(['0', '30']);
-    expect(ends()).toEqual(['0:00', '3:00']);
+    expect(ends()).toEqual(['0:00', '2:00']);
     expect(length()).toBe('切り抜きの長さ: 30秒');
     expect($('length').querySelector('.seconds')?.textContent).toBe('30秒');
     expect($('length').querySelector('.error')).toBeNull();
@@ -455,9 +455,9 @@ describe('入力欄とスライダーの連動', () => {
     expect(thumbs()).toEqual(['80', '110']);
     expect($('start-slider').getAttribute('aria-valuetext')).toBe('1:20');
     expect($('end-slider').getAttribute('aria-valuetext')).toBe('1:50');
-    expect(ends()).toEqual(['0:00', '3:00']);
-    expect(cssVar('--from')).toBeCloseTo(80 / 180);
-    expect(cssVar('--to')).toBeCloseTo(110 / 180);
+    expect(ends()).toEqual(['0:00', '2:00']);
+    expect(cssVar('--from')).toBeCloseTo(80 / 120);
+    expect(cssVar('--to')).toBeCloseTo(110 / 120);
     expect(length()).toBe('切り抜きの長さ: 30秒');
   });
 
@@ -465,22 +465,22 @@ describe('入力欄とスライダーの連動', () => {
     await loaded();
     await enter('start', '3600');
     await enter('end', '3630');
-    expect(ends()).toEqual(['58:45', '1:01:45']);
+    expect(ends()).toEqual(['59:15', '1:01:15']);
     expect(thumbs()).toEqual(['3600', '3630']);
-    expect([$<HTMLInputElement>('start-slider').min, $<HTMLInputElement>('end-slider').max]).toEqual(['3525', '3705']);
+    expect([$<HTMLInputElement>('start-slider').min, $<HTMLInputElement>('end-slider').max]).toEqual(['3555', '3675']);
     await enter('start', '10');
     await enter('end', '40');
-    expect(ends()).toEqual(['0:00', '3:00']);
+    expect(ends()).toEqual(['0:00', '2:00']);
     expect(thumbs()).toEqual(['10', '40']);
   });
 
   test('開始のつまみは、表示範囲の中央より右にあるときだけ前面にする', async () => {
     await loaded();
     expect($('start-slider').classList.contains('front')).toBe(false);
-    await enter('end', '150');
-    await enter('start', '91');
+    await enter('end', '100');
+    await enter('start', '61');
     expect($('start-slider').classList.contains('front')).toBe(true);
-    await enter('start', '90');
+    await enter('start', '60');
     expect($('start-slider').classList.contains('front')).toBe(false);
   });
 
@@ -503,7 +503,7 @@ describe('入力欄とスライダーの連動', () => {
     await drag('start-slider', 20);
     expect(times()).toEqual(['0:20', '0:45']);
     expect(length()).toBe('切り抜きの長さ: 25秒');
-    expect(cssVar('--from')).toBeCloseTo(20 / 180);
+    expect(cssVar('--from')).toBeCloseTo(20 / 120);
     expect($('start-slider').getAttribute('aria-valuetext')).toBe('0:20');
   });
 
@@ -544,15 +544,15 @@ describe('入力欄とスライダーの連動', () => {
 
   test('表示範囲は、動かしている間は変えず、つまみを離したときに取り直す', async () => {
     await loaded();
-    await enter('end', '170');
-    await enter('start', '150');
-    expect(ends()).toEqual(['0:00', '3:00']);
-    await drag('end-slider', 180); // 右端に触れる
-    expect(ends()).toEqual(['0:00', '3:00']);
+    await enter('end', '110');
+    await enter('start', '90');
+    expect(ends()).toEqual(['0:00', '2:00']);
+    await drag('end-slider', 120); // 右端に触れる
+    expect(ends()).toEqual(['0:00', '2:00']);
     await release('end-slider');
-    expect(ends()).toEqual(['1:15', '4:15']);
-    expect(thumbs()).toEqual(['150', '180']);
-    expect(times()).toEqual(['2:30', '3:00']);
+    expect(ends()).toEqual(['0:45', '2:45']);
+    expect(thumbs()).toEqual(['90', '120']);
+    expect(times()).toEqual(['1:30', '2:00']);
   });
 });
 
@@ -718,11 +718,11 @@ describe('正しくない区間', () => {
     expect(length()).toBe(UNREADABLE);
   });
 
-  test('開いた直後から読めなければ、つまみは 0〜180 秒の両端に置く', async () => {
+  test('開いた直後から読めなければ、つまみは 0〜120 秒の両端に置く', async () => {
     await loaded({ url: url(A), start: 'abc', end: '1:00' });
     expect(disabled()).toEqual([true, true]);
-    expect(thumbs()).toEqual(['0', '180']);
-    expect(ends()).toEqual(['0:00', '3:00']);
+    expect(thumbs()).toEqual(['0', '120']);
+    expect(ends()).toEqual(['0:00', '2:00']);
     expect([cssVar('--from'), cssVar('--to')]).toEqual([0, 1]);
   });
 
@@ -734,11 +734,11 @@ describe('正しくない区間', () => {
     expect(times()).toEqual(['1:', '2:10']);
   });
 
-  test('一度も正しくなっていなければ、0〜180 秒の両端につまみを置く', async () => {
+  test('一度も正しくなっていなければ、0〜120 秒の両端につまみを置く', async () => {
     await loaded({ url: url(A), start: '40', end: '10' });
     expect(disabled()).toEqual([true, true]);
-    expect(thumbs()).toEqual(['0', '180']);
-    expect(ends()).toEqual(['0:00', '3:00']);
+    expect(thumbs()).toEqual(['0', '120']);
+    expect(ends()).toEqual(['0:00', '2:00']);
     expect([cssVar('--from'), cssVar('--to')]).toEqual([0, 1]);
     expect(length()).toBe(out(-30));
     await duration(15);
@@ -843,7 +843,7 @@ describe('動画の長さ', () => {
     expect(length()).toBe('切り抜きの長さ: 30秒'); // 前の動画の長さは捨てる
     await duration(600);
     expect(times()).toEqual(['0:00', '0:30']);
-    expect(ends()).toEqual(['0:00', '3:00']);
+    expect(ends()).toEqual(['0:00', '2:00']);
   });
 
   test.each(['1:', '1:99'])('自動で入った後に打った読めない値 %j は、長さが分かっても動画を替えても残る', async (v) => {
@@ -924,7 +924,7 @@ describe('ボタン', () => {
     await click('set-start');
     expect(times()).toEqual(['1:00:00', '1:00:30']);
     expect(thumbs()).toEqual(['3600', '3630']);
-    expect(ends()).toEqual(['58:45', '1:01:45']);
+    expect(ends()).toEqual(['59:15', '1:01:15']);
   });
 
   test('5 秒戻す・5 秒進む（0 秒より前へは行かない）', async () => {
@@ -1092,5 +1092,286 @@ describe('「戻る」で作成画面に戻る', () => {
     replace.mockRestore();
     await comeBack();
     expect(times()).toEqual(['0:00', '0:50']);
+  });
+});
+
+describe('上の段（動画全体のシークバー）', () => {
+  const bar = () => $<HTMLInputElement>('overview-slider');
+  const barShown = () => shown(document.getElementById('overview-slider'));
+  // 枠の位置・全体の終わり・読み上げ・両端の時刻
+  const overview = () => ({
+    min: bar().min,
+    max: bar().max,
+    value: bar().value,
+    text: bar().getAttribute('aria-valuetext'),
+    ends: [$('overview-min').textContent?.trim(), $('overview-max').textContent?.trim()],
+  });
+  const at = (value: number, max: number, text: string, right: string) =>
+    ({ min: '0', max: String(max), value: String(value), text, ends: ['0:00', right] });
+  // --frame を置く要素は問わない
+  const frame = () => {
+    for (let el: HTMLElement | null = bar(); el; el = el.parentElement) {
+      const v = el.style.getPropertyValue('--frame');
+      if (v) return Number(v);
+    }
+    throw new Error('--frame not found');
+  };
+  const moveFrame = (value: number) => input(bar(), String(value));
+  async function releaseFrame() {
+    send(bar(), 'change');
+    await settle();
+  }
+  async function long(seconds = 7200, props: Partial<Props> = {}) {
+    await loaded(props);
+    await duration(seconds);
+  }
+  // 1:00:00〜1:00:30 を選んだ状態。枠は 59:15 から
+  async function middle() {
+    await long();
+    await enter('end', '1:00:30');
+    await enter('start', '1:00:00');
+    expect(overview()).toEqual(at(3555, 7080, '59:15 から 1:01:15', '2:00:00'));
+  }
+
+  test('2 時間の動画では、動画全体の長さと、下の段の 2 分間の枠を示す', async () => {
+    await long();
+    expect(barShown()).toBe(true);
+    expect([bar().type, bar().step, bar().getAttribute('aria-label')]).toEqual(['range', '1', '表示する範囲']);
+    expect(bar().disabled).toBe(false);
+    expect(bar().getAttribute('tabindex')).not.toBe('-1');
+    expect(overview()).toEqual(at(0, 7080, '0:00 から 2:00', '2:00:00'));
+    expect(ends()).toEqual(['0:00', '2:00']);
+    expect(frame()).toBeCloseTo(120 / 7200, 6);
+  });
+
+  test('プレーヤーに重ねず、プレーヤーと下の段の間に置き、フォームで送る値は増やさない', async () => {
+    await long();
+    expect(bar().closest('#player-wrap')).toBeNull();
+    const follows = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(follows($('player-wrap'), bar())).toBe(true);
+    expect(follows(bar(), $('start-slider'))).toBe(true);
+    expect([...new FormData($<HTMLFormElement>('clip-form')).keys()].sort()).toEqual(['end', 'start', 'title', 'url']);
+  });
+
+  test.each([0, 15, 100, 120])('長さ %d 秒（0 は不明）では、終了の値に関係なく出さない', async (seconds) => {
+    await loaded();
+    if (seconds) await duration(seconds);
+    expect(barShown()).toBe(false);
+    for (const [start, end] of [['1:40', '2:10'], ['1:00:00', '1:00:30']]) {
+      await enter('end', end);
+      await enter('start', start);
+      expect(barShown(), end).toBe(false);
+    }
+  });
+
+  test('121 秒の動画では出る', async () => {
+    await long(121);
+    expect(barShown()).toBe(true);
+    expect(overview()).toEqual(at(0, 1, '0:00 から 2:00', '2:01'));
+  });
+
+  test.each<[number, string]>([[120, '2:00'], [100, '1:40']])(
+    '%d 秒の動画では、区間が中にあれば下の段に動画全体が出る', async (seconds, right) => {
+      await long(seconds);
+      await enter('end', right);
+      await enter('start', '1:00');
+      expect(ends()).toEqual(['0:00', right]);
+    });
+
+  test('枠を動かすと、区間が長さを保って中央に移り、入力欄・つまみ・両端の時刻が変わる', async () => {
+    await long();
+    await moveFrame(3600);
+    expect(times()).toEqual(['1:00:45', '1:01:15']);
+    expect(thumbs()).toEqual(['3645', '3675']);
+    expect(ends()).toEqual(['1:00:00', '1:02:00']);
+    expect(overview()).toEqual(at(3600, 7080, '1:00:00 から 1:02:00', '2:00:00'));
+    expect(length()).toBe('切り抜きの長さ: 30秒');
+    expect(disabled()).toEqual([false, false]);
+  });
+
+  test.each<[string, string[]]>([
+    ['0:01', ['1:00:59', '1:01:00']],
+    ['0:29', ['1:00:45', '1:01:14']],
+    ['1:00', ['1:00:30', '1:01:30']],
+  ])('終了 %s の区間は、枠を動かしても同じ長さ', async (end, want) => {
+    await long();
+    await enter('end', end);
+    await moveFrame(3600);
+    expect(times()).toEqual(want);
+  });
+
+  test('枠を左端と右端に置いても、区間は動画の中に収まる', async () => {
+    await long();
+    await moveFrame(7080);
+    expect(times()).toEqual(['1:58:45', '1:59:15']);
+    expect(ends()).toEqual(['1:58:00', '2:00:00']);
+    expect(overview()).toEqual(at(7080, 7080, '1:58:00 から 2:00:00', '2:00:00'));
+    await moveFrame(0);
+    expect(times()).toEqual(['0:45', '1:15']);
+    expect(overview()).toEqual(at(0, 7080, '0:00 から 2:00', '2:00:00'));
+  });
+
+  test.each([PlayerState.UNSTARTED, PlayerState.PAUSED])(
+    '動かしている間は seekTo せず、離したときに開始位置へ 1 回だけ移る（状態 %d）', async (state) => {
+      await loaded();
+      await duration(7200);
+      player().state = state;
+      for (const v of [100, 2000, 3600]) await moveFrame(v);
+      expect(player().seekTo).not.toHaveBeenCalled();
+      await releaseFrame();
+      expect(player().seekTo.mock.calls).toEqual([[3645, true]]);
+      // 再生と停止は seekTo の標準の動きに任せる
+      expect(player().playVideo).not.toHaveBeenCalled();
+      expect(player().pauseVideo).not.toHaveBeenCalled();
+      expect(player().loadVideoById).not.toHaveBeenCalled();
+    });
+
+  // 29 秒にするのは、離したときに区間から枠を取り直すと 1 秒ずれて分かるため
+  test.each<[number, string[]]>([[3600, ['1:00:45', '1:01:14']], [7080, ['1:58:45', '1:59:14']]])(
+    '離しても、置いた枠（%d 秒）と区間は変わらない', async (min, want) => {
+      await long();
+      await enter('end', '0:29');
+      await moveFrame(min);
+      const before = overview();
+      await releaseFrame();
+      expect(overview()).toEqual(before);
+      expect(bar().value).toBe(String(min));
+      expect(times()).toEqual(want);
+    });
+
+  test('キーボードで 1 秒ずつ動かすと、押すたびに区間が移り、動画も移る', async () => {
+    await middle();
+    for (const v of [3556, 3557]) {
+      await moveFrame(v);
+      await releaseFrame();
+    }
+    expect(times()).toEqual(['1:00:02', '1:00:32']);
+    expect(overview()).toEqual(at(3557, 7080, '59:17 から 1:01:17', '2:00:00'));
+    expect(player().seekTo.mock.calls).toEqual([[3601, true], [3602, true]]);
+  });
+
+  test('枠を動かした値は、別の動画に替えても、長さが分かっても直さない', async () => {
+    await long();
+    await moveFrame(3600);
+    await releaseFrame();
+    await input(field('url'), url(B));
+    expect(times()).toEqual(['1:00:45', '1:01:15']);
+    await duration(15);
+    expect(times()).toEqual(['1:00:45', '1:01:15']);
+  });
+
+  test('時間を直接入力して区間が枠の外に出るか端に触れると、枠も移る', async () => {
+    await long();
+    await enter('end', '1:50');
+    await enter('start', '1:30');
+    expect(overview()).toEqual(at(0, 7080, '0:00 から 2:00', '2:00:00')); // 枠の中なら動かない
+    await enter('end', '2:00'); // 右端に触れる
+    expect(overview()).toEqual(at(45, 7080, '0:45 から 2:45', '2:00:00'));
+    await enter('end', '1:00:30');
+    await enter('start', '1:00:00');
+    expect(overview()).toEqual(at(3555, 7080, '59:15 から 1:01:15', '2:00:00'));
+  });
+
+  test.each<[string, string[], number, string]>([
+    ['set-start', ['1:23:20', '1:23:50'], 4955, '1:22:35 から 1:24:35'],
+    ['set-end', ['1:22:50', '1:23:20'], 4925, '1:22:05 から 1:24:05'],
+  ])('%s で区間が枠の外に出ると、枠も移る', async (id, want, min, text) => {
+    await long();
+    player().time = 5000;
+    await click(id);
+    expect(times()).toEqual(want);
+    expect(overview()).toEqual(at(min, 7080, text, '2:00:00'));
+  });
+
+  test('下の段のつまみを端まで動かして離すと枠がずれる。動かしている間はずれない', async () => {
+    await middle();
+    await drag('start-slider', 3629);
+    await drag('end-slider', 3675);
+    expect(overview()).toEqual(at(3555, 7080, '59:15 から 1:01:15', '2:00:00'));
+    await release('end-slider');
+    expect(overview()).toEqual(at(3592, 7080, '59:52 から 1:01:52', '2:00:00'));
+    expect(ends()).toEqual(['59:52', '1:01:52']);
+    expect(times()).toEqual(['1:00:29', '1:01:15']);
+  });
+
+  test('区間が正しくない間は操作できず、枠は最後の正しい位置のまま。直すと操作できる', async () => {
+    await middle();
+    const before = overview();
+    for (const bad of ['', 'abc', '2:00:00', '59:00']) {
+      await enter('end', bad);
+      expect(bar().disabled, bad).toBe(true);
+      expect(overview(), bad).toEqual(before);
+    }
+    await input(field('end'), '1:');
+    expect(bar().disabled).toBe(true);
+    expect(overview()).toEqual(before);
+    await enter('end', '1:00:40');
+    expect(bar().disabled).toBe(false);
+  });
+
+  test('開いた直後から正しくなければ、操作できない', async () => {
+    await long(7200, { url: url(A), start: '40', end: '10' });
+    expect(barShown()).toBe(true);
+    expect(bar().disabled).toBe(true);
+  });
+
+  test('終了が長さを超える区間では右端が枠の右端になり、← で動かすと動画の中に戻る', async () => {
+    await long();
+    await enter('end', '2:00:50');
+    await enter('start', '2:00:00');
+    expect(overview()).toEqual(at(7130, 7130, '1:58:50 から 2:00:50', '2:00:50'));
+    expect(ends()).toEqual(['1:58:50', '2:00:50']);
+    expect(frame()).toBeCloseTo(120 / 7250, 6);
+    await moveFrame(7129);
+    expect(overview()).toEqual(at(7080, 7080, '1:58:00 から 2:00:00', '2:00:00'));
+    expect(ends()).toEqual(['1:58:00', '2:00:00']);
+    expect(times()).toEqual(['1:58:35', '1:59:25']);
+    expect(thumbs()).toEqual(['7115', '7165']);
+    expect(frame()).toBeCloseTo(120 / 7200, 6);
+  });
+
+  test('超えていた終了を縮めても、下の段が超えている間は、全体の終わりを先に縮めない', async () => {
+    await long();
+    await enter('end', '2:00:10');
+    await enter('start', '1:59:20');
+    const before = overview();
+    expect(before).toEqual(at(7090, 7090, '1:58:10 から 2:00:10', '2:00:10'));
+    await enter('end', '1:59:50');
+    expect(ends()).toEqual(['1:58:10', '2:00:10']);
+    expect(overview()).toEqual(before);
+    expect(thumbs()).toEqual(['7160', '7190']);
+    // 読めない終了を打っても混ざらない
+    await input(field('end'), '9:00:0');
+    expect(overview()).toEqual(before);
+  });
+
+  test('動画を替えると、新しい長さに合わせる', async () => {
+    await long();
+    await input(field('url'), url(B));
+    expect(barShown()).toBe(false); // 長さがまだ分からない
+    await duration(300);
+    expect(barShown()).toBe(true);
+    expect(overview()).toEqual(at(0, 180, '0:00 から 2:00', '5:00'));
+    await input(field('url'), url(C));
+    await duration(100);
+    expect(barShown()).toBe(false);
+  });
+
+  test('枠を動かしている間は保存せず、離すと保存し、「戻る」で残る', async () => {
+    await long();
+    const replace = vi.spyOn(history, 'replaceState');
+    for (const v of [100, 2000, 3600]) await moveFrame(v);
+    expect(replace).not.toHaveBeenCalled();
+    await releaseFrame();
+    expect(replace).toHaveBeenCalled();
+    replace.mockRestore();
+
+    const state = history.state;
+    await newPage();
+    history.replaceState(state, '');
+    await loaded({ url: url(A) });
+    await duration(7200);
+    expect(times()).toEqual(['1:00:45', '1:01:15']);
+    expect(overview()).toEqual(at(3600, 7080, '1:00:00 から 1:02:00', '2:00:00'));
   });
 });
