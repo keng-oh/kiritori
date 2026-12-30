@@ -31,7 +31,7 @@ func weeklyServer(t *testing.T) (http.Handler, *fakeStore) {
 func weeklyShown(t *testing.T, h http.Handler) []string {
 	t.Helper()
 	var shown []string
-	for _, c := range cards(getHome(t, h, weeklyPath)) {
+	for _, c := range cardsIn(getHome(t, h, weeklyPath)) {
 		shown = append(shown, c.id+" "+c.views())
 	}
 	return shown
@@ -163,7 +163,7 @@ func TestWeeklyCacheRefetchesClips(t *testing.T) {
 	h, fs := weeklyServer(t)
 	getHome(t, h, weeklyPath)
 	fs.listed[0].Title = "変更後の題"
-	got := cards(getHome(t, h, weeklyPath))
+	got := cardsIn(getHome(t, h, weeklyPath))
 	if len(got) != 2 || got[0].id != "week000001" || !strings.Contains(got[0].text, "変更後の題") {
 		t.Fatalf("cards = %+v, want the new title", got)
 	}

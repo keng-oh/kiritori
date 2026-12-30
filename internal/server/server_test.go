@@ -815,7 +815,7 @@ func visibleText(fragment string) string {
 	return strings.Join(strings.Fields(html.UnescapeString(anyTagPattern.ReplaceAllString(fragment, " "))), " ")
 }
 
-func cards(body string) []card {
+func cardsIn(body string) []card {
 	var all []card
 	for _, m := range cardPattern.FindAllStringSubmatch(body, -1) {
 		all = append(all, card{id: m[1], inner: m[2], text: visibleText(m[2])})
@@ -825,7 +825,7 @@ func cards(body string) []card {
 
 func cardIDs(body string) []string {
 	var ids []string
-	for _, c := range cards(body) {
+	for _, c := range cardsIn(body) {
 		ids = append(ids, c.id)
 	}
 	return ids
@@ -897,7 +897,7 @@ func TestHomeSort(t *testing.T) {
 			if ids := cardIDs(body); !slices.Equal(ids, tt.ids) {
 				t.Fatalf("cards = %v, want %v", ids, tt.ids)
 			}
-			for i, c := range cards(body) {
+			for i, c := range cardsIn(body) {
 				if got := c.views(); got != tt.views[i] {
 					t.Errorf("card %s views = %q, want %q (text %q)", c.id, got, tt.views[i], c.text)
 				}
@@ -955,7 +955,7 @@ func TestHomeCard(t *testing.T) {
 			fs.newClips, fs.topClips, fs.listed = []store.ListedClip{c}, []store.ListedClip{c}, []store.ListedClip{c}
 			fs.ranks = []store.WeeklyRank{{ID: c.ID, Views: 56}}
 
-			got := cards(getHome(t, h, "/?sort="+tab.sort))
+			got := cardsIn(getHome(t, h, "/?sort="+tab.sort))
 			if len(got) != 1 || got[0].id != c.ID {
 				t.Fatalf("cards = %+v, want one linking to /c/%s", got, c.ID)
 			}
@@ -1002,7 +1002,7 @@ func TestHomeDuration(t *testing.T) {
 	for seconds, want := range map[int]string{1: "0:01", 9: "0:09", 10: "0:10", 45: "0:45", 59: "0:59", 60: "1:00"} {
 		h, fs := newTestServer(t, fakeResolver{})
 		fs.newClips = []store.ListedClip{listed("len0000001", "長さ", seconds, 0)}
-		got := cards(getHome(t, h, "/"))
+		got := cardsIn(getHome(t, h, "/"))
 		if len(got) != 1 || got[0].duration() != want {
 			t.Errorf("%d seconds: cards = %+v, want duration %s", seconds, got, want)
 		}
@@ -1025,7 +1025,7 @@ func TestHomeViewCountFormat(t *testing.T) {
 			c := listed("num0000001", "再生数", 30, int64(tt.views))
 			fs.newClips, fs.topClips = []store.ListedClip{c}, []store.ListedClip{c}
 			for _, path := range []string{"/?sort=new", "/?sort=views"} {
-				got := cards(getHome(t, h, path))
+				got := cardsIn(getHome(t, h, path))
 				if len(got) != 1 || got[0].views() != tt.want+"回再生" {
 					t.Errorf("GET %s: cards = %+v, want %s回再生", path, got, tt.want)
 				}
@@ -1043,7 +1043,7 @@ func TestHomeWeeklyViewCountFormat(t *testing.T) {
 	fs.ranks = []store.WeeklyRank{{ID: "a", Views: 12999}, {ID: "b", Views: 10000}, {ID: "c", Views: 9999}, {ID: "d", Views: 1}}
 
 	var got []string
-	for _, c := range cards(getHome(t, h, "/?sort=weekly")) {
+	for _, c := range cardsIn(getHome(t, h, "/?sort=weekly")) {
 		got = append(got, c.views())
 	}
 	want := []string{"週間1.2万回再生", "週間1万回再生", "週間9999回再生", "週間1回再生"}
@@ -1150,7 +1150,7 @@ func TestHomeEscapes(t *testing.T) {
 		if strings.Contains(body, "<script>alert") || strings.Contains(body, "<img src=x") {
 			t.Errorf("%s: title or author name is not escaped", tab.sort)
 		}
-		got := cards(body)
+		got := cardsIn(body)
 		if len(got) != 1 || !strings.Contains(got[0].text, title) || !strings.Contains(got[0].text, name) {
 			t.Errorf("%s: cards = %+v, want the title and name as text", tab.sort, got)
 		}
