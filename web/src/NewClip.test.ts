@@ -747,6 +747,18 @@ describe('正しくない区間', () => {
     expect(times()).toEqual(['40', '10']);
   });
 
+  test('読めないまま離れた欄だけに、誤りの印（aria-invalid）が付く', async () => {
+    const marks = () => [field('start'), field('end')].map((el) => el.getAttribute('aria-invalid') === 'true');
+    await render();
+    await enter('start', '10');
+    await input(field('end'), '1:9');
+    expect(marks()).toEqual([false, false]);
+    await enter('end', '1:99');
+    expect(marks()).toEqual([false, true]);
+    await enter('end', '40');
+    expect(marks()).toEqual([false, false]);
+  });
+
   test.each([
     ['', '1:99'],
     ['1:5', ''],
