@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"strings"
 	"testing"
@@ -17,6 +18,26 @@ import (
 
 type fakeStore struct {
 	created []store.NewClip
+	views   []viewCall
+	viewErr error
+}
+
+type viewCall struct {
+	clipID string
+	ip     netip.Addr
+	ua     string
+	at     time.Time
+}
+
+func (f *fakeStore) RecordView(_ context.Context, clipID string, ip netip.Addr, userAgent string, at time.Time) error {
+	f.views = append(f.views, viewCall{clipID, ip, userAgent, at})
+	if f.viewErr != nil {
+		return f.viewErr
+	}
+	if clipID != "abc1234567" {
+		return store.ErrNotFound
+	}
+	return nil
 }
 
 func (f *fakeStore) CreateClip(_ context.Context, in store.NewClip) (store.Clip, error) {
