@@ -33,6 +33,7 @@
   // 空欄と読めない値は、どちらも NaN になる
   const startSec = $derived(parseTime(start));
   const endSec = $derived(parseTime(end));
+  // 打っている途中は理由（problem）が空でも正しくないことがあるので、判断にはこちらを使う
   const valid = $derived(range.isValid(startSec, endSec));
   // 空欄は NaN ではなく文字列で見分ける。読めない値は、空とみなして書き換えない
   const isBlank = (value: string) => value.trim() === '';
@@ -46,8 +47,8 @@
     if (isBlank(start) || isBlank(end)) return '開始と終了を入力してください';
     if (isNaN(startSec) || isNaN(endSec)) {
       // 打っている途中の値には出さない。1文字ごとに読み上げられるのを防ぐ
-      const left = (isNaN(startSec) && start === leftStart) || (isNaN(endSec) && end === leftEnd);
-      return left ? '開始と終了は 1:21:32 の形で入力してください' : '';
+      const showReason = (isNaN(startSec) && start === leftStart) || (isNaN(endSec) && end === leftEnd);
+      return showReason ? '開始と終了は 1:21:32 の形で入力してください' : '';
     }
     return range.problem(startSec, endSec);
   });
