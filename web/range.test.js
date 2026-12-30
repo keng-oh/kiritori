@@ -198,3 +198,9 @@ test('format', () => {
   assert.equal(R.format(3600), '1:00:00');
   assert.equal(R.format(3723), '1:02:03');
 });
+
+test('initialView: 0〜180 秒。分かっている長さが短ければ、そこまで', () => {
+  for (const [duration, max] of [[0, 180], [15, 15], [180, 180], [7200, 180]]) {
+    assert.deepEqual({ ...R.initialView(duration) }, { min: 0, max }, `initialView(${duration})`);
+  }
+});
