@@ -42,13 +42,15 @@
   let leftStart = $state(initial.start);
   let leftEnd = $state(initial.end);
 
+  // 読めないまま離れた欄。打っている途中の値は含めない（1文字ごとに理由が読み上げられるのを防ぐ）
+  const startUnreadable = $derived(!isBlank(start) && isNaN(startSec) && start === leftStart);
+  const endUnreadable = $derived(!isBlank(end) && isNaN(endSec) && end === leftEnd);
+
   // 画面に出す理由
   const problem = $derived.by(() => {
     if (isBlank(start) || isBlank(end)) return '開始と終了を入力してください';
     if (isNaN(startSec) || isNaN(endSec)) {
-      // 打っている途中の値には出さない。1文字ごとに読み上げられるのを防ぐ
-      const showReason = (isNaN(startSec) && start === leftStart) || (isNaN(endSec) && end === leftEnd);
-      return showReason ? '開始と終了は 1:21:32 の形で入力してください' : '';
+      return startUnreadable || endUnreadable ? '開始と終了は 1:21:32 の形で入力してください' : '';
     }
     return range.problem(startSec, endSec);
   });
@@ -236,11 +238,11 @@
   </div>
   <div class="times">
     <div>
-      <label>開始時間<input type="text" name="start" id="start" autocomplete="off" placeholder="0:00" bind:value={start} oninput={() => edited(true)} onchange={leaveStart} required></label>
+      <label>開始時間<input type="text" name="start" id="start" autocomplete="off" placeholder="0:00" bind:value={start} oninput={() => edited(true)} onchange={leaveStart} aria-invalid={startUnreadable} required></label>
       <button type="button" id="set-start" hidden={!loaded} onclick={setStartHere}>再生位置を開始にする</button>
     </div>
     <div>
-      <label>終了時間<input type="text" name="end" id="end" autocomplete="off" placeholder="0:00" bind:value={end} oninput={() => edited(true)} onchange={leaveEnd} required></label>
+      <label>終了時間<input type="text" name="end" id="end" autocomplete="off" placeholder="0:00" bind:value={end} oninput={() => edited(true)} onchange={leaveEnd} aria-invalid={endUnreadable} required></label>
       <button type="button" id="set-end" hidden={!loaded} onclick={setEndHere}>再生位置を終了にする</button>
     </div>
   </div>
