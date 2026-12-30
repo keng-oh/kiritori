@@ -1,0 +1,34 @@
+<script lang="ts">
+  import * as range from './range';
+
+  type Props = {
+    view: range.View;
+    start: number;
+    end: number;
+    disabled: boolean;
+    // つまみが動いたときに呼ぶ。実際に採用した値を返してもらう
+    onStart: (value: number) => number;
+    onEnd: (value: number) => number;
+    onRelease: () => void;
+  };
+  let { view, start, end, disabled, onStart, onEnd, onRelease }: Props = $props();
+
+  const ratio = (v: number) => Math.max(0, Math.min(1, (v - view.min) / (view.max - view.min)));
+
+  function drag(input: HTMLInputElement, move: (value: number) => number) {
+    // 60 秒や 1 秒で止まっている間は値が変わらず画面が更新されないので、つまみへ直接書き戻す
+    input.value = String(move(Number(input.value)));
+  }
+</script>
+
+<div class="slider" id="slider" style:--from={String(ratio(start))} style:--to={String(ratio(end))}>
+  <!-- value が先だと古い max で切り詰められるので、min → max → value の順に書く。
+       front: つまみが右端で重なっても開始側をつかめるようにする -->
+  <input type="range" id="start-slider" step="1" aria-label="開始" class={{ front: start > (view.min + view.max) / 2 }}
+    min={view.min} max={view.max} value={start} aria-valuetext={range.format(start)} {disabled}
+    oninput={(e) => drag(e.currentTarget, onStart)} onchange={onRelease}>
+  <input type="range" id="end-slider" step="1" aria-label="終了"
+    min={view.min} max={view.max} value={end} aria-valuetext={range.format(end)} {disabled}
+    oninput={(e) => drag(e.currentTarget, onEnd)} onchange={onRelease}>
+</div>
+<div class="range-ends"><span id="view-min">{range.format(view.min)}</span><span id="view-max">{range.format(view.max)}</span></div>
