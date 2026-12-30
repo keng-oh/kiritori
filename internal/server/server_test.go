@@ -236,6 +236,135 @@ func TestCreateClip(t *testing.T) {
 	}
 }
 
+const timestampMessage = "開始と終了は 1:21:32 の形で入力してください。"
+
+func clipValues(start, end string) url.Values {
+	return url.Values{"url": {"https://youtu.be/dQw4w9WgXcQ"}, "start": {start}, "end": {end}, "title": {"ほげ"}}
+}
+
+// hms は、テストの相手方の値を 時:分:秒 で作る。秒だけの形は 5 桁までしか送れないため。
+func hms(sec int) string {
+	return fmt.Sprintf("%d:%02d:%02d", sec/3600, sec/60%60, sec%60)
+}
+
+func TestCreateClipReadsTimestamps(t *testing.T) {
+	for _, c := range timestampCases(t) {
+		if c.Seconds == nil {
+			continue
+		}
+		t.Run(fmt.Sprintf("%q", c.Input), func(t *testing.T) {
+			// 長さが 30 秒になる相手を組み合わせる。例の値は、できるだけ終了に使う
+			n := *c.Seconds
+			form, start, end := clipValues(hms(n-30), c.Input), n-30, n
+			if n < 30 {
+				form, start, end = clipValues(c.Input, hms(n+30)), n, n+30
+			}
+			h, fs := newTestServer(t, fakeResolver{})
+			if rec := post(h, form); rec.Code != http.StatusSeeOther {
+				t.Fatalf("status = %d, want 303 (form %v)", rec.Code, form)
+			}
+			if len(fs.created) != 1 || fs.created[0].StartSec != start || fs.created[0].EndSec != end {
+				t.Fatalf("created = %+v, want %d-%d", fs.created, start, end)
+			}
+		})
+	}
+}
+
+// formValues は、エラー画面がフォームに戻した開始と終了の値を返す。
+func formValues(t *testing.T, body string) [2]string {
+	t.Helper()
+	mount := byID(t, elements(body), "new-clip")
+	return [2]string{html.UnescapeString(mount.attrs["data-start"]), html.UnescapeString(mount.attrs["data-end"])}
+}
+
+func TestCreateClipRejectsUnreadableTimestamps(t *testing.T) {
+	for _, c := range timestampCases(t) {
+		if c.Seconds != nil {
+			continue
+		}
+		// 前後の空白は、今までどおりサーバーが除いてから画面に戻す
+		kept := strings.TrimSpace(c.Input)
+		for _, pair := range [][2]string{{c.Input, "1:00"}, {"0:10", c.Input}} {
+			t.Run(fmt.Sprintf("%q", pair), func(t *testing.T) {
+				h, fs := newTestServer(t, fakeResolver{})
+				rec := post(h, clipValues(pair[0], pair[1]))
+				if rec.Code != http.StatusBadRequest || len(fs.created) != 0 {
+					t.Fatalf("status = %d, stored = %d; want 400, 0", rec.Code, len(fs.created))
+				}
+				body := rec.Body.String()
+				if !strings.Contains(body, timestampMessage) {
+					t.Errorf("body missing %q", timestampMessage)
+				}
+				want := pair
+				if pair[0] == c.Input {
+					want[0] = kept
+				} else {
+					want[1] = kept
+				}
+				if got := formValues(t, body); got != want {
+					t.Errorf("form values = %q, want %q", got, want)
+				}
+			})
+		}
+	}
+}
+
+// 読めるが長さが外れる値も、直さずに入力した形のまま戻す。
+func TestCreateClipKeepsTypedTimestamps(t *testing.T) {
+	for _, pair := range [][2]string{{"81:32", "4892"}, {"１：２０", "1:19"}, {"0:00", "1:01"}} {
+		h, fs := newTestServer(t, fakeResolver{})
+		rec := post(h, clipValues(pair[0], pair[1]))
+		if rec.Code != http.StatusBadRequest || len(fs.created) != 0 {
+			t.Fatalf("%q: status = %d, stored = %d; want 400, 0", pair, rec.Code, len(fs.created))
+		}
+		if body := rec.Body.String(); !strings.Contains(body, "クリップの長さは1〜60秒にしてください。") {
+			t.Errorf("%q: body missing the length message", pair)
+		} else if got := formValues(t, body); got != pair {
+			t.Errorf("form values = %q, want %q", got, pair)
+		}
+	}
+}
+
+// rangedStore は、GetClip が返すクリップの区間を差し替える。
+type rangedStore struct {
+	*fakeStore
+	start, end int
+}
+
+func (s rangedStore) GetClip(ctx context.Context, id string) (store.Clip, error) {
+	c, err := s.fakeStore.GetClip(ctx, id)
+	c.StartSec, c.EndSec = s.start, s.end
+	return c, err
+}
+
+func TestClipPageShowsTimestamps(t *testing.T) {
+	for _, tt := range []struct {
+		start, end int
+		want       string
+	}{
+		{10, 40, "0:10 〜 0:40（30秒）"},
+		{80, 110, "1:20 〜 1:50（30秒）"},
+		{3570, 3600, "59:30 〜 1:00:00（30秒）"},
+		{4892, 4922, "1:21:32 〜 1:22:02（30秒）"},
+	} {
+		h, err := New(Deps{Store: rangedStore{&fakeStore{}, tt.start, tt.end}, Resolver: fakeResolver{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := get(h, "/c/abc1234567").Body.String()
+		if text := visibleText(body); !strings.Contains(text, tt.want) {
+			t.Errorf("clip page missing %q", tt.want)
+		}
+		// 表示だけを変える。再生する区間と続きのリンクは秒のまま
+		for _, want := range []string{fmt.Sprintf(`data-start="%d"`, tt.start),
+			fmt.Sprintf(`data-end="%d"`, tt.end), fmt.Sprintf("&amp;t=%ds", tt.end)} {
+			if !strings.Contains(body, want) {
+				t.Errorf("clip page missing %q", want)
+			}
+		}
+	}
+}
+
 type fakeAuth struct {
 	sub                  string
 	err                  error
