@@ -94,7 +94,7 @@ function checkView(v: { min: number; max: number }, start: number, end: number, 
   expect(Number.isInteger(v.min) && Number.isInteger(v.max), label).toBe(true); // step=1 のスライダーに使う
   expect(v.min >= 0, label).toBe(true);
   expect(v.min <= start && end <= v.max, `${label}: 区間が範囲の外`).toBe(true);
-  expect(v.max - v.min <= 180, `${label}: 180 秒を超える`).toBe(true);
+  expect(v.max - v.min <= 120, `${label}: 120 秒を超える`).toBe(true);
   if (duration > 0) expect(v.max <= Math.max(duration, end), `${label}: 動画の長さを超える`).toBe(true);
 }
 
@@ -104,7 +104,7 @@ function checkCentered(v: { min: number; max: number }, start: number, end: numb
     `${JSON.stringify(v)} は ${start}-${end} が中央でない`).toBe(true);
 }
 
-test('view: どの動画の長さでも区間を含み、180 秒以下', () => {
+test('view: どの動画の長さでも区間を含み、120 秒以下', () => {
   const byDuration: Record<number, number[][]> = {
     0: [[0, 30], [0, 1], [50, 110], [3600, 3630], [7199, 7200]],
     15: [[0, 15], [0, 1], [14, 15]],
@@ -119,16 +119,16 @@ test('view: どの動画の長さでも区間を含み、180 秒以下', () => {
 
 test('view: 取り直すと区間が中央。0 秒と動画の長さからはみ出さない', () => {
   const mid = R.view(3600, 3630, 7200, null);
-  expect(mid.max - mid.min).toBe(180);
+  expect(mid.max - mid.min).toBe(120);
   checkCentered(mid, 3600, 3630);
 
   const unknown = R.view(3600, 3630, 0, null);
-  expect(unknown.max - unknown.min).toBe(180);
+  expect(unknown.max - unknown.min).toBe(120);
   checkCentered(unknown, 3600, 3630);
 
-  expect(R.view(0, 30, 0, null)).toEqual({ min: 0, max: 180 });
-  expect(R.view(0, 30, 7200, null)).toEqual({ min: 0, max: 180 });
-  expect(R.view(7170, 7200, 7200, null)).toEqual({ min: 7020, max: 7200 });
+  expect(R.view(0, 30, 0, null)).toEqual({ min: 0, max: 120 });
+  expect(R.view(0, 30, 7200, null)).toEqual({ min: 0, max: 120 });
+  expect(R.view(7170, 7200, 7200, null)).toEqual({ min: 7080, max: 7200 });
   expect(R.view(0, 15, 15, null)).toEqual({ min: 0, max: 15 });
   expect(R.view(40, 70, 100, null)).toEqual({ min: 0, max: 100 });
 });
@@ -167,18 +167,50 @@ test('view: 範囲の外の区間には追従する', () => {
     checkCentered(v, s, e);
   }
   const back = R.view(10, 40, 7200, { min: 3525, max: 3705 });
-  expect(back).toEqual({ min: 0, max: 180 });
+  expect(back).toEqual({ min: 0, max: 120 });
 });
 
 test('view: 終了が動画の長さを超えていても範囲に入る', () => {
   for (const [s, e, d] of [[90, 130, 100], [0, 30, 15], [7190, 7230, 7200], [200, 230, 100]]) {
     checkView(R.view(s, e, d, null), s, e, d);
-    checkView(R.view(s, e, d, { min: 0, max: Math.min(d, 180) }), s, e, d);
+    checkView(R.view(s, e, d, { min: 0, max: Math.min(d, 120) }), s, e, d);
   }
 });
 
-test('initialView: 0〜180 秒。分かっている長さが短ければ、そこまで', () => {
-  for (const [duration, max] of [[0, 180], [15, 15], [180, 180], [7200, 180]]) {
+test('initialView: 0〜120 秒。分かっている長さが短ければ、そこまで', () => {
+  for (const [duration, max] of [[0, 120], [15, 15], [120, 120], [180, 120], [7200, 120]]) {
     expect(R.initialView(duration), `initialView(${duration})`).toEqual({ min: 0, max });
+  }
+});
+
+test('moveView: 枠の左端を置き、長さを保って区間を中央に置く（半端は切り捨て）', () => {
+  const cases: [number, number, number, number][] = [
+    // 元の開始, 元の終了, 新しい開始, 新しい終了
+    [0, 30, 3645, 3675],
+    [10, 11, 3659, 3660], // 1 秒
+    [100, 129, 3645, 3674], // 29 秒
+    [5000, 5060, 3630, 3690], // 60 秒
+  ];
+  for (const [s, e, start, end] of cases) {
+    expect(R.moveView(3600, s, e, 7200), `${s}-${e}`).toEqual({ view: { min: 3600, max: 3720 }, start, end });
+  }
+});
+
+test('moveView: 左端は 0 〜 長さ − 120 に収め、区間は必ず動画の中に入る', () => {
+  expect(R.moveView(0, 3600, 3630, 7200)).toEqual({ view: { min: 0, max: 120 }, start: 45, end: 75 });
+  expect(R.moveView(-5, 3600, 3630, 7200)).toEqual({ view: { min: 0, max: 120 }, start: 45, end: 75 });
+  expect(R.moveView(7080, 0, 30, 7200)).toEqual({ view: { min: 7080, max: 7200 }, start: 7125, end: 7155 });
+  // 元の区間が動画の終わりを超えていても、動かした後は中に入る
+  expect(R.moveView(7129, 7200, 7250, 7200)).toEqual({ view: { min: 7080, max: 7200 }, start: 7115, end: 7165 });
+  expect(R.moveView(50, 0, 60, 121)).toEqual({ view: { min: 1, max: 121 }, start: 31, end: 91 });
+  for (const len of [1, 29, 60]) {
+    for (const min of [-1, 0, 7080, 7081, 99999]) {
+      const r = R.moveView(min, 100, 100 + len, 7200);
+      const label = `moveView(${min}, 長さ ${len}) = ${JSON.stringify(r)}`;
+      expect(r.view.max - r.view.min, label).toBe(120);
+      expect(r.end - r.start, label).toBe(len);
+      expect(r.view.min >= 0 && r.view.max <= 7200, label).toBe(true);
+      expect(r.start >= r.view.min && r.end <= r.view.max, label).toBe(true);
+    }
   }
 });
