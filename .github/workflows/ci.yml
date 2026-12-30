@@ -39,3 +39,4 @@ jobs:
       - run: make fmt-check
       - run: make vet
       - run: go test -count=1 ./...
+      - run: make test-js
