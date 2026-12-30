@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"html/template"
 	"io/fs"
 	"log"
@@ -26,6 +27,7 @@ const (
 	maxClipSeconds = 60
 	maxTitleRunes  = 100
 	maxFormBytes   = 8 << 10
+	listLimit      = 24 // トップページの1つの一覧の件数
 
 	sessionCookie  = "kiritori_session"
 	sessionTTL     = 30 * 24 * time.Hour
@@ -37,6 +39,10 @@ type ClipStore interface {
 	CreateClip(ctx context.Context, in store.NewClip) (store.Clip, error)
 	GetClip(ctx context.Context, id string) (store.Clip, error)
 	RecordView(ctx context.Context, clipID string, ip netip.Addr, userAgent string, at time.Time) error
+	ListNewClips(ctx context.Context, limit int) ([]store.ListedClip, error)
+	ListTopClips(ctx context.Context, limit int) ([]store.ListedClip, error)
+	RankWeekly(ctx context.Context, at time.Time, limit int) ([]store.WeeklyRank, error)
+	ListClipsByID(ctx context.Context, ids []string) ([]store.ListedClip, error)
 }
 
 // VideoResolver checks a video exists and is embeddable, returning its title.
@@ -70,7 +76,8 @@ type Deps struct {
 
 type server struct {
 	Deps
-	pages map[string]*template.Template
+	pages  map[string]*template.Template
+	weekly weeklyCache
 }
 
 func New(d Deps) (http.Handler, error) {
@@ -262,8 +269,89 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
+type homePage struct {
+	Sort  string // 選択中のタブ: "weekly" / "views" / "new"
+	Cards []clipCard
+}
+
+// clipCard は一覧の1項目。
+type clipCard struct {
+	store.ListedClip
+	Weekly      bool
+	WeeklyViews int64
+}
+
+// Length はクリップの長さを 分:秒 で返す。
+func (c clipCard) Length() string {
+	n := c.EndSec - c.StartSec
+	return fmt.Sprintf("%d:%02d", n/60, n%60)
+}
+
+func (c clipCard) ViewsLabel() string {
+	if c.Weekly {
+		return "週間 " + formatViews(c.WeeklyViews) + " 回再生"
+	}
+	return formatViews(c.ViewCount) + " 回再生"
+}
+
+// formatViews は1万以上を万単位にする。小数第2位以下は切り捨て、.0 は付けない。
+func formatViews(n int64) string {
+	switch {
+	case n < 10000:
+		return strconv.FormatInt(n, 10)
+	case n%10000 < 1000:
+		return fmt.Sprintf("%d万", n/10000)
+	default:
+		return fmt.Sprintf("%d.%d万", n/10000, n%10000/1000)
+	}
+}
+
 func (s *server) home(w http.ResponseWriter, r *http.Request) {
-	s.render(w, r, http.StatusOK, "home", nil)
+	page := homePage{Sort: r.URL.Query().Get("sort")}
+	var err error
+	switch page.Sort {
+	case "weekly":
+		page.Cards, err = s.weeklyCards(r.Context())
+	case "views":
+		page.Cards, err = cards(s.Store.ListTopClips(r.Context(), listLimit))
+	default:
+		page.Sort = "new"
+		page.Cards, err = cards(s.Store.ListNewClips(r.Context(), listLimit))
+	}
+	if err != nil {
+		log.Printf("list clips (%s): %v", page.Sort, err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	s.render(w, r, http.StatusOK, "home", page)
+}
+
+func cards(clips []store.ListedClip, err error) ([]clipCard, error) {
+	if err != nil {
+		return nil, err
+	}
+	out := make([]clipCard, len(clips))
+	for i, c := range clips {
+		out[i] = clipCard{ListedClip: c}
+	}
+	return out, nil
+}
+
+func (s *server) weeklyCards(ctx context.Context) ([]clipCard, error) {
+	ranks, err := s.weekly.get(ctx, s.Store)
+	if err != nil || len(ranks) == 0 {
+		return nil, err
+	}
+	ids := make([]string, len(ranks))
+	views := make(map[string]int64, len(ranks))
+	for i, r := range ranks {
+		ids[i], views[r.ID] = r.ID, r.Views
+	}
+	out, err := cards(s.Store.ListClipsByID(ctx, ids))
+	for i := range out {
+		out[i].Weekly, out[i].WeeklyViews = true, views[out[i].ID]
+	}
+	return out, err
 }
 
 type clipForm struct {
