@@ -2,3 +2,5 @@
 .env
 *.test
 *.out
+/node_modules/
+/web/static/dist/
