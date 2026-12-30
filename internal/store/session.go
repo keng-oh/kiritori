@@ -6,27 +6,47 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type User struct {
 	ID          string
 	DisplayName string
+	// Tag は同じ表示名の別人を見分ける固有ID。変更できない
+	Tag string
 }
 
-// UpsertUserByGoogleSub returns the user for sub, creating one with a
-// placeholder display name if needed. An existing user's name is left alone.
+const defaultDisplayName = "ユーザー"
+
+// UpsertUserByGoogleSub returns the user for sub, creating one with the default
+// display name and a fresh tag if needed, retrying on tag collision. An existing
+// user's name and tag are left alone.
 func (s *Store) UpsertUserByGoogleSub(ctx context.Context, sub string) (User, error) {
-	suffix, err := newID()
-	if err != nil {
-		return User{}, err
+	for range 5 {
+		tag, err := newTag()
+		if err != nil {
+			return User{}, err
+		}
+		var u User
+		err = s.pool.QueryRow(ctx, `
+			INSERT INTO users (google_sub, display_name, tag) VALUES ($1, $2, $3)
+			ON CONFLICT (google_sub) DO UPDATE SET google_sub = EXCLUDED.google_sub
+			RETURNING id::text, display_name, tag`,
+			sub, defaultDisplayName, tag).Scan(&u.ID, &u.DisplayName, &u.Tag)
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == uniqueViolation && pgErr.ConstraintName == "users_tag_key" {
+			continue
+		}
+		return u, err
 	}
-	var u User
-	err = s.pool.QueryRow(ctx, `
-		INSERT INTO users (google_sub, display_name) VALUES ($1, $2)
-		ON CONFLICT (google_sub) DO UPDATE SET google_sub = EXCLUDED.google_sub
-		RETURNING id::text, display_name`,
-		sub, "ユーザー"+suffix[:6]).Scan(&u.ID, &u.DisplayName)
-	return u, err
+	return User{}, errors.New("store: could not generate unique user tag")
+}
+
+// UpdateDisplayName changes the user's display name. The caller validates name.
+func (s *Store) UpdateDisplayName(ctx context.Context, userID, name string) error {
+	_, err := s.pool.Exec(ctx,
+		`UPDATE users SET display_name = $2 WHERE id = $1::uuid`, userID, name)
+	return err
 }
 
 func (s *Store) CreateSession(ctx context.Context, tokenHash []byte, userID string, expiresAt time.Time) error {
@@ -40,9 +60,9 @@ func (s *Store) CreateSession(ctx context.Context, tokenHash []byte, userID stri
 func (s *Store) GetSessionUser(ctx context.Context, tokenHash []byte) (User, error) {
 	var u User
 	err := s.pool.QueryRow(ctx, `
-		SELECT u.id::text, u.display_name
+		SELECT u.id::text, u.display_name, u.tag
 		FROM sessions s JOIN users u ON u.id = s.user_id
-		WHERE s.id_hash = $1 AND s.expires_at > now()`, tokenHash).Scan(&u.ID, &u.DisplayName)
+		WHERE s.id_hash = $1 AND s.expires_at > now()`, tokenHash).Scan(&u.ID, &u.DisplayName, &u.Tag)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrNotFound
 	}
