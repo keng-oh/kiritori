@@ -2,7 +2,7 @@
 
 const MAX_CLIP = 60; // internal/server の maxClipSeconds と同じ値（最終判断はサーバー側）
 const DEFAULT_CLIP = 30;
-const VIEW = 180; // スライダーに表示する最大の幅（秒）
+const VIEW = 120; // 下の段に表示する最大の幅（秒）
 
 export type View = { min: number; max: number };
 
@@ -66,4 +66,23 @@ export function view(start: number, end: number, duration: number, current?: Vie
   const centered = Math.floor((start + end - width) / 2);
   const min = Math.max(0, Math.min(centered, limit - width));
   return { min, max: min + width };
+}
+
+/** 動画全体を示す上の段を出すか。下の段に動画全体が収まるなら要らない。 */
+export function hasOverview(duration: number): boolean {
+  return duration > VIEW;
+}
+
+/** 上の段が表す全体の終わり。表示範囲が動画の長さを超えている間も、枠がはみ出さないようにする。 */
+export function overviewEnd(duration: number, view: View): number {
+  return Math.max(duration, view.max);
+}
+
+/** 上の段の枠を動かす。hasOverview な長さだけを渡す。 */
+export function moveView(min: number, start: number, end: number, duration: number) {
+  const at = Math.max(0, Math.min(min, duration - VIEW));
+  const length = end - start;
+  // 前後どちらにも調整できるように、長さを保って枠の中央に置く
+  const newStart = at + Math.floor((VIEW - length) / 2);
+  return { view: { min: at, max: at + VIEW }, start: newStart, end: newStart + length };
 }
