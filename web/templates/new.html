@@ -1,25 +1,42 @@
 {{define "title"}}クリップを作る - キリトリ{{end}}
 {{define "content"}}
 <h1>クリップを作る</h1>
-{{if and .LoginEnabled (not .User)}}<p class="notice">ログインすると一覧・ランキングに載り、編集・削除もできる。 <a href="/login">ログイン</a></p>{{end}}
+{{if and .LoginEnabled (not .User)}}<p class="notice">ログインして作ると、一覧・ランキングに載ります。 <a href="/login">ログイン</a></p>{{end}}
 {{if .Page.Error}}<p class="error">{{.Page.Error}}</p>{{end}}
 <form method="post" action="/clips" id="clip-form">
   <label>YouTubeのURL
     <input type="text" name="url" id="url" value="{{.Page.Form.URL}}" placeholder="https://www.youtube.com/watch?v=..." required>
   </label>
   <div id="player-wrap" hidden><div id="player"></div></div>
-  <div class="times">
-    <label>開始（秒）<input type="number" name="start" id="start" min="0" value="{{.Page.Form.Start}}" required></label>
-    <button type="button" id="set-start">再生位置を開始にする</button>
-    <label>終了（秒）<input type="number" name="end" id="end" min="1" value="{{.Page.Form.End}}" required></label>
-    <button type="button" id="set-end">再生位置を終了にする</button>
+  <div class="controls">
+    <button type="button" id="back5" data-needs-player hidden>5秒戻す</button>
+    <button type="button" id="play" data-needs-player hidden>再生 / 一時停止</button>
+    <button type="button" id="forward5" data-needs-player hidden>5秒進む</button>
   </div>
-  <p class="hint">長さは1〜60秒です。<span id="length"></span></p>
-  <button type="button" id="preview" hidden>この範囲をプレビュー</button>
+  <div data-needs-player hidden>
+    <div class="slider" id="slider">
+      <input type="range" id="start-slider" step="1" aria-label="開始">
+      <input type="range" id="end-slider" step="1" aria-label="終了">
+    </div>
+    <div class="range-ends"><span id="view-min"></span><span id="view-max"></span></div>
+  </div>
+  <div class="times">
+    <div>
+      <label>開始（秒）<input type="number" name="start" id="start" min="0" value="{{.Page.Form.Start}}" required></label>
+      <button type="button" id="set-start" data-needs-player hidden>再生位置を開始にする</button>
+    </div>
+    <div>
+      <label>終了（秒）<input type="number" name="end" id="end" min="1" value="{{.Page.Form.End}}" required></label>
+      <button type="button" id="set-end" data-needs-player hidden>再生位置を終了にする</button>
+    </div>
+  </div>
+  <p class="hint">長さは1〜60秒です。</p>
+  <p id="length" aria-live="polite"></p>
+  <button type="button" id="preview" data-needs-player hidden>この範囲をプレビュー</button>
   <label>クリップのタイトル
     <input type="text" name="title" maxlength="100" value="{{.Page.Form.Title}}" required>
   </label>
-  <button type="submit" class="button">保存</button>
+  <button type="submit" class="button submit">クリップを作成してリンクを発行</button>
 </form>
 {{end}}
-{{define "scripts"}}<script src="/static/new.js"></script>{{end}}
+{{define "scripts"}}<script src="/static/range.js"></script><script src="/static/new.js"></script>{{end}}

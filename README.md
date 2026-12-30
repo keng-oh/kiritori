@@ -20,7 +20,8 @@ docker compose up -d   # PostgreSQL 起動（ホスト側ポートは POSTGRES_P
 set -a; . ./.env; set +a
 make run               # 起動時に migration を自動適用。http://localhost:8080
 make test              # DATABASE_URL があればDB統合テストも実行
-make check             # CIと同じチェック（gofmt・go vet・テスト）
+make test-js           # ブラウザ側の JS のテスト（Node が必要。パッケージは不要）
+make check             # CIと同じチェック（gofmt・go vet・テスト・test-js。Node が必要）
 ```
 
 環境変数は `.env.example` を参照。

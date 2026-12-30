@@ -1,10 +1,14 @@
-.PHONY: run test build fmt-check vet check
+.PHONY: run test test-js build fmt-check vet check
 
 run:
 	go run ./cmd/kiritori
 
 test:
 	go test ./...
+
+# Node の標準テストだけを使う（パッケージは入れない）
+test-js:
+	node --test web/range.test.js
 
 build:
 	go build -o bin/kiritori ./cmd/kiritori
@@ -15,4 +19,4 @@ fmt-check:
 vet:
 	go vet ./...
 
-check: fmt-check vet test
+check: fmt-check vet test test-js
