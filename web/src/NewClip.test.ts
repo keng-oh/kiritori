@@ -229,10 +229,11 @@ describe('フォームの形', () => {
     const u = control('YouTubeのURL');
     expect([u.id, u.name, u.type, u.required]).toEqual(['url', 'url', 'text', true]);
     expect(u.placeholder).toBe('https://www.youtube.com/watch?v=...');
-    const s = control('開始（秒）');
-    expect([s.id, s.name, s.type, s.min, s.required]).toEqual(['start', 'start', 'number', '0', true]);
-    const e = control('終了（秒）');
-    expect([e.id, e.name, e.type, e.min, e.required]).toEqual(['end', 'end', 'number', '1', true]);
+    for (const [name, label] of [['start', '開始時間'], ['end', '終了時間']]) {
+      const c = control(label);
+      expect([c.id, c.name, c.type, c.required]).toEqual([name, name, 'text', true]);
+      expect([c.getAttribute('autocomplete'), c.getAttribute('inputmode'), c.placeholder]).toEqual(['off', null, '0:00']);
+    }
     const t = control('クリップのタイトル');
     expect([t.name, t.type, t.maxLength, t.required]).toEqual(['title', 'text', 100, true]);
   });
@@ -256,7 +257,8 @@ describe('フォームの形', () => {
       '.times #set-start', '.times #set-end', '#player-wrap iframe']) {
       expect(document.querySelector(sel), sel).not.toBeNull();
     }
-    expect(document.querySelector('.hint')?.textContent?.trim()).toBe('長さは1〜60秒です。');
+    expect(document.querySelector('.hint')?.textContent?.trim()).toBe(
+      '長さは1〜60秒です。時間は 1:21:32 のように入力します（秒だけでも入力できます）。');
     expect($('length').getAttribute('aria-live')).toBe('polite');
 
     for (const [id, label] of [['start-slider', '開始'], ['end-slider', '終了']]) {
@@ -272,7 +274,7 @@ describe('フォームの形', () => {
     await loaded();
     await enter('title', 'ほげ');
     expect(Object.fromEntries(new FormData($<HTMLFormElement>('clip-form')))).toEqual({
-      url: url(A), start: '0', end: '30', title: 'ほげ',
+      url: url(A), start: '0:00', end: '0:30', title: 'ほげ',
     });
     const e = new Event('submit', { bubbles: true, cancelable: true });
     $('clip-form').dispatchEvent(e);
@@ -316,7 +318,7 @@ describe('動画の読み込み', () => {
     expect(length()).toBe('');
   });
 
-  test('URL を入れると読み込み、部品が出て、0 と 30 が入る', async () => {
+  test('URL を入れると読み込み、部品が出て、0:00 と 0:30 が入る', async () => {
     await render();
     await apiReady();
     await input(field('url'), url(A));
@@ -325,7 +327,7 @@ describe('動画の読み込み', () => {
       host: 'https://www.youtube-nocookie.com', videoId: A, playerVars: { rel: 0, playsinline: 1 },
     });
     for (const el of playerParts()) expect(shown(el), el?.id).toBe(true);
-    expect(times()).toEqual(['0', '30']);
+    expect(times()).toEqual(['0:00', '0:30']);
     expect(thumbs()).toEqual(['0', '30']);
     expect(ends()).toEqual(['0:00', '3:00']);
     expect(length()).toBe('切り抜きの長さ: 30秒');
@@ -341,8 +343,35 @@ describe('動画の読み込み', () => {
     await enter('start', '');
     await enter('end', '');
     await enter('url', url(A));
-    expect(times()).toEqual(['0', '30']);
+    expect(times()).toEqual(['0:00', '0:30']);
   });
+
+  test('空白だけの欄は空とみなし、0:00 と 0:30 が入る', async () => {
+    await render({ start: '  ', end: '　' });
+    expect(length()).toBe('');
+    await apiReady();
+    await input(field('url'), url(A));
+    expect(times()).toEqual(['0:00', '0:30']);
+  });
+
+  test.each([['abc', '1:99'], ['', '1:99'], ['1:5', '']])(
+    '読めない値は空とみなさず、開始 %j・終了 %j は動画を読み込んでも変わらない', async (start, end) => {
+      // 打ってから読み込む場合
+      await render();
+      await apiReady();
+      await enter('start', start);
+      await enter('end', end);
+      await enter('url', url(A));
+      await playerReady();
+      await duration(15);
+      expect(times()).toEqual([start, end]);
+      // サーバーから戻ってきた値の場合
+      await newPage();
+      history.replaceState(null, '');
+      await loaded({ url: url(A), start, end });
+      await duration(15);
+      expect(times()).toEqual([start, end]);
+    });
 
   test('URL でない文字では読み込まない', async () => {
     await render();
@@ -380,7 +409,7 @@ describe('動画の読み込み', () => {
     expect(players).toHaveLength(1);
     expect(player().loadVideoById).toHaveBeenCalledTimes(1);
     expect(player().videoId).toBe(B);
-    expect(times()).toEqual(['10', '50']);
+    expect(times()).toEqual(['0:10', '0:50']);
   });
 });
 
@@ -414,15 +443,15 @@ describe('準備が終わる前に URL を替える (#54)', () => {
     await input(field('url'), url(A));
     for (const [id] of playerButtons) await click(id);
     expect(pageErrors).toEqual([]);
-    expect(times()).toEqual(['0', '30']);
+    expect(times()).toEqual(['0:00', '0:30']);
   });
 });
 
 describe('入力欄とスライダーの連動', () => {
   test('入力欄を変えると、つまみ・読み上げ・塗り・両端の時刻が合う', async () => {
     await loaded();
-    await enter('start', '80');
-    await enter('end', '110');
+    await enter('start', '1:20');
+    await enter('end', '1:50');
     expect(thumbs()).toEqual(['80', '110']);
     expect($('start-slider').getAttribute('aria-valuetext')).toBe('1:20');
     expect($('end-slider').getAttribute('aria-valuetext')).toBe('1:50');
@@ -455,12 +484,24 @@ describe('入力欄とスライダーの連動', () => {
     expect($('start-slider').classList.contains('front')).toBe(false);
   });
 
+  test('1 時間より後ろの表記でも、つまみと読み上げが合う', async () => {
+    await loaded();
+    await enter('start', '1:21:32');
+    await enter('end', '1:22:02');
+    expect(thumbs()).toEqual(['4892', '4922']);
+    expect($('start-slider').getAttribute('aria-valuetext')).toBe('1:21:32');
+    expect($('end-slider').getAttribute('aria-valuetext')).toBe('1:22:02');
+    expect(length()).toBe('切り抜きの長さ: 30秒');
+    await drag('end-slider', 4930);
+    expect(times()).toEqual(['1:21:32', '1:22:10']);
+  });
+
   test('つまみを動かすと入力欄に入る', async () => {
     await loaded();
     await drag('end-slider', 45);
-    expect(times()).toEqual(['0', '45']);
+    expect(times()).toEqual(['0:00', '0:45']);
     await drag('start-slider', 20);
-    expect(times()).toEqual(['20', '45']);
+    expect(times()).toEqual(['0:20', '0:45']);
     expect(length()).toBe('切り抜きの長さ: 25秒');
     expect(cssVar('--from')).toBeCloseTo(20 / 180);
     expect($('start-slider').getAttribute('aria-valuetext')).toBe('0:20');
@@ -470,7 +511,7 @@ describe('入力欄とスライダーの連動', () => {
     await loaded();
     for (const v of [100, 120, 180]) {
       await drag('end-slider', v);
-      expect(times()).toEqual(['0', '60']);
+      expect(times()).toEqual(['0:00', '1:00']);
       expect(thumbs()).toEqual(['0', '60']);
     }
   });
@@ -481,7 +522,7 @@ describe('入力欄とスライダーの連動', () => {
     await enter('start', '100');
     for (const v of [50, 40, 30]) {
       await drag('start-slider', v);
-      expect(times()).toEqual(['70', '130']);
+      expect(times()).toEqual(['1:10', '2:10']);
       expect(thumbs()).toEqual(['70', '130']);
     }
   });
@@ -490,13 +531,13 @@ describe('入力欄とスライダーの連動', () => {
     await loaded();
     for (const v of [30, 40]) {
       await drag('start-slider', v);
-      expect(times()).toEqual(['29', '30']);
+      expect(times()).toEqual(['0:29', '0:30']);
       expect(thumbs()).toEqual(['29', '30']);
     }
     await enter('start', '10');
     for (const v of [5, 0]) {
       await drag('end-slider', v);
-      expect(times()).toEqual(['10', '11']);
+      expect(times()).toEqual(['0:10', '0:11']);
       expect(thumbs()).toEqual(['10', '11']);
     }
   });
@@ -511,50 +552,187 @@ describe('入力欄とスライダーの連動', () => {
     await release('end-slider');
     expect(ends()).toEqual(['1:15', '4:15']);
     expect(thumbs()).toEqual(['150', '180']);
-    expect(times()).toEqual(['150', '180']);
+    expect(times()).toEqual(['2:30', '3:00']);
   });
 
-  test('手で打った値は書き換えない', async () => {
+});
+
+describe('入力した時間の表記', () => {
+  const forms: [string, string][] = [
+    ['4892', '1:21:32'],
+    ['81:32', '1:21:32'],
+    ['1:21:32', '1:21:32'],
+    ['01:02:03', '1:02:03'],
+    ['45', '0:45'],
+    ['040', '0:40'],
+    ['80', '1:20'],
+    ['１：２０', '1:20'],
+    ['４８９２', '1:21:32'],
+    [' 1:20 ', '1:20'],
+  ];
+
+  test.each(forms)('%j は、打っている間は書き換えず、欄を離れると %s に直る', async (typed, want) => {
+    await render();
+    for (const name of ['start', 'end'] as const) {
+      await input(field(name), typed);
+      expect(field(name).value).toBe(typed);
+      send(field(name), 'change');
+      await settle();
+      expect(field(name).value).toBe(want);
+      expect(new FormData($<HTMLFormElement>('clip-form')).get(name)).toBe(want);
+    }
+  });
+
+  test('打っている途中の読める値は、書き換えずにスライダーへ写す', async () => {
     await loaded();
-    await enter('end', '040');
-    expect(field('end').value).toBe('040');
-    await enter('start', '010');
-    expect(field('start').value).toBe('010');
-    expect(thumbs()).toEqual(['10', '40']);
+    await input(field('end'), '１：００');
+    expect(field('end').value).toBe('１：００');
+    expect(thumbs()).toEqual(['0', '60']);
+    await input(field('start'), '45');
+    expect(field('start').value).toBe('45');
+    expect(thumbs()).toEqual(['45', '60']);
   });
 });
 
 describe('正しくない区間', () => {
   const EMPTY = '切り抜きの長さ: -（開始と終了を入力してください）';
-  const NOT_INT = '切り抜きの長さ: -（開始と終了は0以上の整数にしてください）';
+  const UNREADABLE = '切り抜きの長さ: -（開始と終了は 1:21:32 の形で入力してください）';
+  const TYPING = '切り抜きの長さ: -';
   const out = (n: number) => `切り抜きの長さ: ${n}秒（1〜60秒にしてください）`;
+  const error = () => $('length').querySelector('.error');
+  // スライダーに出ているもの全部。読めない間に NaN が入らないことを見る
+  const slider = () => ({
+    thumbs: thumbs(),
+    ends: ends(),
+    css: [cssVar('--from'), cssVar('--to')],
+    text: [$('start-slider').getAttribute('aria-valuetext'), $('end-slider').getAttribute('aria-valuetext')],
+  });
+
+  // 100〜130 秒の正しい区間にした状態
+  async function valid() {
+    await loaded();
+    await enter('end', '2:10');
+    await enter('start', '1:40');
+    expect(disabled()).toEqual([false, false]);
+    return slider();
+  }
 
   test.each<['start' | 'end', string, string]>([
     ['start', '', EMPTY],
     ['end', '', EMPTY],
-    ['start', '-1', NOT_INT],
-    ['end', '130.5', NOT_INT],
-    ['end', '161', out(61)],
-    ['end', '100', out(0)],
-    ['end', '90', out(-10)],
+    ['start', '1:99', UNREADABLE],
+    ['start', '1:5', UNREADABLE],
+    ['start', 'abc', UNREADABLE],
+    ['start', '-1', UNREADABLE],
+    ['start', '１：９９', UNREADABLE],
+    ['end', '130.5', UNREADABLE],
+    ['end', '1:60:00', UNREADABLE],
+    ['end', '100000', UNREADABLE],
+    ['end', '2:41', out(61)],
+    ['end', '1:40', out(0)],
+    ['end', '1:30', out(-10)],
   ])('%s=%j: 理由が出てスライダーは止まり、位置と両端は変わらない', async (name, value, want) => {
-    await loaded();
-    await enter('end', '130');
-    await enter('start', '100');
-    const before = { thumbs: thumbs(), ends: ends() };
-    expect(disabled()).toEqual([false, false]);
+    const before = await valid();
 
     await enter(name, value);
     expect(length()).toBe(want);
-    expect($('length').querySelector('.error')).not.toBeNull();
+    expect(error()).not.toBeNull();
     expect(disabled()).toEqual([true, true]);
-    expect({ thumbs: thumbs(), ends: ends() }).toEqual(before);
+    expect(slider()).toEqual(before);
     expect(field(name).value).toBe(value);
 
-    await enter(name, name === 'start' ? '110' : '140');
+    await enter(name, name === 'start' ? '1:50' : '2:20');
     expect(disabled()).toEqual([false, false]);
-    expect(thumbs()).toEqual(times());
-    expect($('length').querySelector('.error')).toBeNull();
+    expect(thumbs()).toEqual(name === 'start' ? ['110', '130'] : ['100', '140']);
+    expect(error()).toBeNull();
+  });
+
+  test.each<'start' | 'end'>(['start', 'end'])(
+    '%s を打っている途中の読めない値には理由を出さず、スライダーは止めたまま動かさない', async (name) => {
+      const before = await valid();
+      for (const partial of [':', '1:', '1:2', '1:2a', '1:99']) {
+        await input(field(name), partial);
+        expect(field(name).value, partial).toBe(partial);
+        expect(length(), partial).toBe(TYPING);
+        expect(error(), partial).toBeNull();
+        expect(disabled(), partial).toEqual([true, true]);
+        expect(slider(), partial).toEqual(before);
+      }
+      send(field(name), 'change');
+      await settle();
+      expect(length()).toBe(UNREADABLE);
+      expect(slider()).toEqual(before);
+    });
+
+  test('時:分:秒を打つ途中でも、読めない間は直前に読めた位置のまま', async () => {
+    await loaded();
+    await enter('end', '1:22:02');
+    await enter('start', '1:21:32');
+    const before = slider();
+    for (const partial of ['1:21:', '1:21:3']) {
+      await input(field('start'), partial);
+      expect(length(), partial).toBe(TYPING);
+      expect(disabled(), partial).toEqual([true, true]);
+      expect(slider(), partial).toEqual(before);
+    }
+    await input(field('start'), '1:21:40');
+    expect(disabled()).toEqual([false, false]);
+    expect(thumbs()).toEqual(['4900', '4922']);
+  });
+
+  test('長さが外れる理由は、打っている途中にも出る', async () => {
+    await valid();
+    await input(field('end'), '2:41');
+    expect(length()).toBe(out(61));
+  });
+
+  test('理由は、欄を離れたときの値に戻っている間だけ出る', async () => {
+    await valid();
+    await enter('start', '1:99');
+    expect(length()).toBe(UNREADABLE);
+    await input(field('start'), '1:9');
+    expect(length()).toBe(TYPING);
+    await input(field('start'), '1:99');
+    expect(length()).toBe(UNREADABLE);
+  });
+
+  test('読めないまま離れた欄があれば、ほかの欄を打っている間も理由が出る', async () => {
+    await valid();
+    await enter('start', 'abc');
+    await input(field('end'), '2:20');
+    expect(length()).toBe(UNREADABLE);
+    await input(field('title'), 'ほげ');
+    expect(length()).toBe(UNREADABLE);
+  });
+
+  test.each([['abc', '1:00'], ['1:00', '1:99'], ['abc', '1:99']])(
+    '開いた直後の値（%j と %j）が読めなければ、動画の読み込み前から理由が出る', async (start, end) => {
+      await render({ start, end });
+      expect(length()).toBe(UNREADABLE);
+      expect(times()).toEqual([start, end]);
+    });
+
+  test('動画の読み込み前でも、両方を読めない値にすると理由が出る', async () => {
+    await render();
+    await enter('start', 'abc');
+    await enter('end', '1:99');
+    expect(length()).toBe(UNREADABLE);
+  });
+
+  test('開いた直後から読めなければ、つまみは 0〜180 秒の両端に置く', async () => {
+    await loaded({ url: url(A), start: 'abc', end: '1:00' });
+    expect(disabled()).toEqual([true, true]);
+    expect(thumbs()).toEqual(['0', '180']);
+    expect(ends()).toEqual(['0:00', '3:00']);
+    expect([cssVar('--from'), cssVar('--to')]).toEqual([0, 1]);
+  });
+
+  test('打っている途中に動画の長さが分かっても、NaN を写さず、値も変えない', async () => {
+    const before = await valid();
+    await input(field('start'), '1:');
+    await duration(600);
+    expect(slider()).toEqual(before);
+    expect(times()).toEqual(['1:', '2:10']);
   });
 
   test('一度も正しくなっていなければ、0〜180 秒の両端につまみを置く', async () => {
@@ -574,6 +752,18 @@ describe('正しくない区間', () => {
     await render();
     await enter('start', '5');
     expect(length()).toBe(EMPTY);
+  });
+
+  test('打っている途中の読めない値が変わっても、長さの欄は書き換えない（読み上げ直さない）', async () => {
+    await loaded();
+    await input(field('start'), ':');
+    const changes: MutationRecord[] = [];
+    const observer = new MutationObserver((m) => changes.push(...m));
+    observer.observe($('length'), { childList: true, characterData: true, subtree: true, attributes: true });
+    for (const partial of ['1:', '1:2', '1:2a']) await input(field('start'), partial);
+    changes.push(...observer.takeRecords());
+    observer.disconnect();
+    expect(changes).toEqual([]);
   });
 
   test('長さの欄は、文が変わらなければ書き換えない', async () => {
@@ -608,7 +798,7 @@ describe('動画の長さ', () => {
     await input(field('url'), url(A));
     player().duration = 15.7;
     await playerReady();
-    expect(times()).toEqual(['0', '15']);
+    expect(times()).toEqual(['0:00', '0:15']);
     expect(thumbs()).toEqual(['0', '15']);
     expect(ends()).toEqual(['0:00', '0:15']);
     expect(length()).toBe('切り抜きの長さ: 15秒');
@@ -626,22 +816,22 @@ describe('動画の長さ', () => {
   test('自動で入れた 0 と 30 は、触られていなければ動画に合わせる', async () => {
     await loaded();
     await duration(15);
-    expect(times()).toEqual(['0', '15']);
+    expect(times()).toEqual(['0:00', '0:15']);
     await input(field('url'), url(B));
-    expect(times()).toEqual(['0', '30']);
+    expect(times()).toEqual(['0:00', '0:30']);
     expect(length()).toBe('切り抜きの長さ: 30秒'); // 前の動画の長さは捨てる
     await duration(600);
-    expect(times()).toEqual(['0', '30']);
+    expect(times()).toEqual(['0:00', '0:30']);
     expect(ends()).toEqual(['0:00', '3:00']);
   });
 
   test.each<[string, () => Promise<void>, string[]]>([
-    ['入力欄', () => enter('end', '20'), ['0', '20']],
-    ['スライダー', () => drag('end-slider', 20), ['0', '20']],
+    ['入力欄', () => enter('end', '20'), ['0:00', '0:20']],
+    ['スライダー', () => drag('end-slider', 20), ['0:00', '0:20']],
     ['再生位置のボタン', async () => {
       player().time = 20;
       await click('set-end');
-    }, ['0', '20']],
+    }, ['0:00', '0:20']],
   ])('%sで触った値は、別の動画に替えても直さない', async (_, touch, want) => {
     await loaded();
     await touch();
@@ -661,40 +851,48 @@ describe('動画の長さ', () => {
 });
 
 describe('ボタン', () => {
+  const secondsOf = (t: string) => String(t.split(':').reduce((n, p) => n * 60 + Number(p), 0));
+
   test.each<[number, number, string, string, string[]]>([
-    [20.9, 0, '10', '40', ['20', '40']], // 収まるなら終了は動かない
-    [100.4, 0, '0', '30', ['100', '130']],
-    [100.4, 100, '0', '30', ['99', '100']],
-    [0, 0, '80', '100', ['0', '30']],
-  ])('再生位置 %d (長さ %d) を開始にする', async (time, seconds, start, end, want) => {
+    [20.9, 0, '0:10', '0:40', ['0:20', '0:40']], // 収まるなら終了は動かない
+    [100.4, 0, '0:00', '0:30', ['1:40', '2:10']],
+    [100.4, 100, '0:00', '0:30', ['1:39', '1:40']],
+    [0, 0, '1:20', '1:40', ['0:00', '0:30']],
+    [100, 0, '0:00', '1:99', ['1:40', '2:10']], // もう片方が読めなければ直す
+    [4892, 0, 'abc', 'abc', ['1:21:32', '1:22:02']],
+  ])('再生位置 %d (長さ %d) を開始にする（元は %j と %j）', async (time, seconds, start, end, want) => {
     await loaded({ url: url(A), start, end });
     if (seconds) await duration(seconds);
     player().time = time;
     await click('set-start');
     expect(times()).toEqual(want);
-    expect(thumbs()).toEqual(want);
+    expect(thumbs()).toEqual(want.map(secondsOf));
     expect(disabled()).toEqual([false, false]);
+    expect($('length').querySelector('.error')).toBeNull();
   });
 
   test.each<[number, number, string, string, string[]]>([
-    [12.2, 0, '0', '30', ['0', '13']], // 収まるなら開始は動かない
-    [100.4, 0, '0', '30', ['71', '101']],
-    [100.4, 100, '0', '30', ['70', '100']],
-    [0, 0, '10', '40', ['0', '1']],
-  ])('再生位置 %d (長さ %d) を終了にする', async (time, seconds, start, end, want) => {
+    [12.2, 0, '0:00', '0:30', ['0:00', '0:13']], // 収まるなら開始は動かない
+    [100.4, 0, '0:00', '0:30', ['1:11', '1:41']],
+    [100.4, 100, '0:00', '0:30', ['1:10', '1:40']],
+    [0, 0, '0:10', '0:40', ['0:00', '0:01']],
+    [100, 0, '1:5', '0:30', ['1:10', '1:40']], // もう片方が読めなければ直す
+    [4922, 0, 'abc', 'abc', ['1:21:32', '1:22:02']],
+  ])('再生位置 %d (長さ %d) を終了にする（元は %j と %j）', async (time, seconds, start, end, want) => {
     await loaded({ url: url(A), start, end });
     if (seconds) await duration(seconds);
     player().time = time;
     await click('set-end');
     expect(times()).toEqual(want);
-    expect(thumbs()).toEqual(want);
+    expect(thumbs()).toEqual(want.map(secondsOf));
+    expect(disabled()).toEqual([false, false]);
   });
 
   test('表示範囲の外の再生位置を指定すると、範囲が追従する', async () => {
     await loaded();
     player().time = 3600;
     await click('set-start');
-    expect(times()).toEqual(['3600', '3630']);
+    expect(times()).toEqual(['1:00:00', '1:00:30']);
     expect(thumbs()).toEqual(['3600', '3630']);
     expect(ends()).toEqual(['58:45', '1:01:45']);
   });
@@ -721,15 +919,19 @@ describe('ボタン', () => {
     expect([player().pauseVideo.mock.calls.length, player().playVideo.mock.calls.length]).toEqual([1, 3]);
   });
 
-  test('プレビューは、いまの動画と区間を渡す。逆転や空欄では何もしない', async () => {
+  test('プレビューは、いまの動画と区間を秒の数値で渡す。逆転・空欄・読めない値では何もしない', async () => {
     await loaded();
-    await enter('end', '130');
-    await enter('start', '100');
+    await enter('end', '2:10');
+    await enter('start', '1:40');
     await click('preview');
     expect(player().loadVideoById.mock.calls).toEqual([[{ videoId: A, startSeconds: 100, endSeconds: 130 }]]);
     await enter('end', '90');
     await click('preview');
     await enter('end', '');
+    await click('preview');
+    await enter('end', '1:99');
+    await click('preview');
+    await input(field('end'), '2:');
     await click('preview');
     expect(player().loadVideoById).toHaveBeenCalledTimes(1);
   });
@@ -743,7 +945,7 @@ describe('「戻る」で作成画面に戻る', () => {
     history.replaceState(state, '');
     await render(props);
   }
-  const typed = { url: url(A), start: '12', end: '34', title: '<"題">' };
+  const typed = { url: url(A), start: '0:12', end: '0:34', title: '<"題">' };
 
   test('change で 4 つの値が保存され、戻ると入る', async () => {
     await render();
@@ -761,6 +963,23 @@ describe('「戻る」で作成画面に戻る', () => {
     expect(values()).toEqual(typed);
   });
 
+  test('欄を離れて直した表記が保存される', async () => {
+    await render();
+    await enter('start', '４８９２');
+    await enter('end', '81:52');
+    await comeBack();
+    expect(times()).toEqual(['1:21:32', '1:21:52']);
+  });
+
+  test('読めない値もそのまま戻り、理由が出る', async () => {
+    await render();
+    await enter('start', '1:99');
+    await enter('end', 'abc');
+    await comeBack();
+    expect(times()).toEqual(['1:99', 'abc']);
+    expect(length()).toContain('開始と終了は 1:21:32 の形で入力してください');
+  });
+
   test('消した値は空のまま戻る（渡された値に戻らない）', async () => {
     await render(typed);
     await enter('end', '');
@@ -771,38 +990,38 @@ describe('「戻る」で作成画面に戻る', () => {
 
   test('戻った画面は、動画を読み込んでも値を変えず、表示が入力欄と合う', async () => {
     await loaded();
-    await enter('end', '3630');
-    await enter('start', '3600');
+    await enter('end', '1:00:30');
+    await enter('start', '1:00:00');
     await comeBack();
     await apiReady();
     expect(players.map((p) => p.videoId)).toEqual([A]);
     await playerReady();
     await duration(7200);
-    expect(times()).toEqual(['3600', '3630']);
+    expect(times()).toEqual(['1:00:00', '1:00:30']);
     expect(thumbs()).toEqual(['3600', '3630']);
     expect(length()).toBe('切り抜きの長さ: 30秒');
   });
 
-  test('自動で入れた 0 と 30 も保存される', async () => {
+  test('自動で入れた 0:00 と 0:30 も保存される', async () => {
     await render();
     await apiReady();
     await input(field('url'), url(A));
     await comeBack();
-    expect(values()).toEqual({ url: url(A), start: '0', end: '30', title: '' });
+    expect(values()).toEqual({ url: url(A), start: '0:00', end: '0:30', title: '' });
   });
 
   test('長さが分かって直した終了も保存される', async () => {
     await loaded();
     await duration(15);
     await comeBack();
-    expect(times()).toEqual(['0', '15']);
+    expect(times()).toEqual(['0:00', '0:15']);
   });
 
   test.each([
-    ['set-start', ['100', '130']],
-    ['set-end', ['70', '100']],
+    ['set-start', ['1:40', '2:10']],
+    ['set-end', ['1:10', '1:40']],
   ])('%s のボタンだけで変えた値も保存される', async (id, want) => {
-    await loaded({ url: url(A), start: '10', end: '40', title: 't' });
+    await loaded({ url: url(A), start: '0:10', end: '0:40', title: 't' });
     player().time = 100;
     await click(id);
     await comeBack();
@@ -827,6 +1046,6 @@ describe('「戻る」で作成画面に戻る', () => {
     await release('end-slider');
     replace.mockRestore();
     await comeBack();
-    expect(times()).toEqual(['0', '50']);
+    expect(times()).toEqual(['0:00', '0:50']);
   });
 });

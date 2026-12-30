@@ -2,8 +2,6 @@
 import { expect, test } from 'vitest';
 import * as R from './range';
 
-const EMPTY = '開始と終了を入力してください';
-const NOT_INT = '開始と終了は0以上の整数にしてください';
 const LENGTH = '1〜60秒にしてください';
 
 test('moveStart は 1〜60 秒、0 以上で止まる', () => {
@@ -36,25 +34,22 @@ test('isValid', () => {
   }
 });
 
-test('problem は理由の文を上から順に判定して返す', () => {
+// 空欄と読めない値の理由は、入力欄の文字列を持つ画面の側で決める（NewClip.test.ts）
+test('problem は長さが外れた理由だけを返す', () => {
   const cases: [number, number, string][] = [
     [10, 40, ''],
+    [0, 1, ''],
     [0, 60, ''],
-    [NaN, 40, EMPTY],
-    [10, NaN, EMPTY],
-    [NaN, NaN, EMPTY],
-    [NaN, -1.5, EMPTY],
-    [-1, 10, NOT_INT],
-    [0, 30.5, NOT_INT],
-    [1.5, 30, NOT_INT],
-    [0, -5, LENGTH], // 負の終了は「逆転」になる
-    [-1, 100, NOT_INT], // 長さより先に整数と符号を見る
     [0, 61, LENGTH],
     [40, 10, LENGTH],
     [10, 10, LENGTH],
   ];
   for (const [s, e, want] of cases) {
     expect(R.problem(s, e), `problem(${s}, ${e})`).toBe(want);
+  }
+  // 画面が渡さない値では、長さ以外の理由の文を返さないことだけを見る
+  for (const [s, e] of [[NaN, 40], [10, NaN], [NaN, NaN], [-1, 10], [0, 30.5], [1.5, 30]]) {
+    expect(['', LENGTH], `problem(${s}, ${e})`).toContain(R.problem(s, e));
   }
 });
 
@@ -180,14 +175,6 @@ test('view: 終了が動画の長さを超えていても範囲に入る', () =>
     checkView(R.view(s, e, d, null), s, e, d);
     checkView(R.view(s, e, d, { min: 0, max: Math.min(d, 180) }), s, e, d);
   }
-});
-
-test('format', () => {
-  expect(R.format(0)).toBe('0:00');
-  expect(R.format(59)).toBe('0:59');
-  expect(R.format(80)).toBe('1:20');
-  expect(R.format(3600)).toBe('1:00:00');
-  expect(R.format(3723)).toBe('1:02:03');
 });
 
 test('initialView: 0〜180 秒。分かっている長さが短ければ、そこまで', () => {
