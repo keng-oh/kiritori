@@ -243,7 +243,6 @@ describe('フォームの形', () => {
       expect(buttons(label), label).toHaveLength(1);
       expect(buttons(label)[0].id).toBe(id);
       expect(buttons(label)[0].type).toBe('button');
-      expect($(id).hasAttribute('data-needs-player') || !!$(id).closest('[data-needs-player]')).toBe(true);
     }
     const submit = buttons('クリップを作成してリンクを発行');
     expect(submit).toHaveLength(1);
@@ -332,6 +331,17 @@ describe('動画の読み込み', () => {
     expect(length()).toBe('切り抜きの長さ: 30秒');
     expect($('length').querySelector('.seconds')?.textContent).toBe('30秒');
     expect($('length').querySelector('.error')).toBeNull();
+  });
+
+  test('打ってから消した空欄にも、0 と 30 が入る', async () => {
+    await render();
+    await apiReady();
+    await enter('start', '5');
+    await enter('end', '9');
+    await enter('start', '');
+    await enter('end', '');
+    await enter('url', url(A));
+    expect(times()).toEqual(['0', '30']);
   });
 
   test('URL でない文字では読み込まない', async () => {

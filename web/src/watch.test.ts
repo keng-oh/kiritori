@@ -99,12 +99,17 @@ test('再生が始まったときに 1 回だけ記録を送る', async () => {
 });
 
 test('記録に失敗しても例外にならず、再送しない', async () => {
-  fetchMock.mockImplementation(() => Promise.reject(new TypeError('offline')));
+  // vi.fn が返す Promise の reject は未処理として報告されないので、素の関数で数える
+  let calls = 0;
+  vi.stubGlobal('fetch', () => {
+    calls++;
+    return Promise.reject(new TypeError('offline'));
+  });
   await open();
   await apiReady();
   players[0].change(PlayerState.PLAYING);
   await settle(); // 捕まえていない reject は Vitest が失敗にする
   players[0].change(PlayerState.PLAYING);
   await settle();
-  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(calls).toBe(1);
 });
