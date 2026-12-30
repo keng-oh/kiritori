@@ -26,4 +26,4 @@
     min="0" max={total - width} value={view.min} aria-valuetext="{formatTime(view.min)} から {formatTime(view.max)}" {disabled}
     oninput={(e) => drag(e.currentTarget)} onchange={onRelease}>
 </div>
-<div class="range-ends"><span id="overview-min">{formatTime(0)}</span><span id="overview-max">{formatTime(total)}</span></div>
+<div class="range-ends"><span id="overview-min">{formatTime(0)}</span><span>動画全体</span><span id="overview-max">{formatTime(total)}</span></div>

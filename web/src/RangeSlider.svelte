@@ -32,4 +32,4 @@
     min={view.min} max={view.max} value={end} aria-valuetext={formatTime(end)} {disabled}
     oninput={(e) => drag(e.currentTarget, onEndThumbMove)} onchange={onThumbRelease}>
 </div>
-<div class="range-ends"><span id="view-min">{formatTime(view.min)}</span><span id="view-max">{formatTime(view.max)}</span></div>
+<div class="range-ends"><span id="view-min">{formatTime(view.min)}</span><span>細かく調整</span><span id="view-max">{formatTime(view.max)}</span></div>
