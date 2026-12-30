@@ -37,6 +37,19 @@ button{color:var(--fg);background:var(--card);border:1px solid var(--line)}
 .logout button{background:none;border:0;padding:0;color:var(--link);text-decoration:underline}
 .hint,.meta{color:var(--muted);font-size:.9rem}
 .user-tag{color:var(--muted);font-size:.85em}
+.tabs{margin:24px 0 12px;border-bottom:1px solid var(--line)}
+.tabs a{padding:6px 4px;color:var(--muted);text-decoration:none;border-bottom:3px solid transparent}
+.tabs a[aria-current=page]{color:var(--fg);border-bottom-color:var(--accent)}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin:0;padding:0;list-style:none}
+.card{display:block;height:100%;overflow:hidden;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:8px;text-decoration:none}
+.card span{display:block}
+.card .user-tag{display:inline}
+.thumb{position:relative}
+.thumb img{display:block;width:100%;height:auto;aspect-ratio:16/9;object-fit:cover}
+.length{position:absolute;top:6px;right:6px;padding:0 6px;border-radius:4px;color:var(--bg);background:var(--time);font-size:.8rem;font-weight:700}
+.card-body{padding:8px 10px}
+.card-title{font-weight:600;line-height:1.4;margin-bottom:4px}
+.card-meta{color:var(--muted);font-size:.85rem}
 /* プレーヤーは 200x200 以上。角丸や上に重ねる部品は付けない（YouTube の規約） */
 .player-box,#player-wrap{position:relative;width:100%;aspect-ratio:16/9;min-height:200px;background:#000}
 .player-box iframe,#player-wrap iframe,#player{position:absolute;inset:0;width:100%;height:100%}
