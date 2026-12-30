@@ -7,11 +7,11 @@
     end: number;
     disabled: boolean;
     // つまみが動いたときに呼ぶ。実際に採用した値を返してもらう
-    onStart: (value: number) => number;
-    onEnd: (value: number) => number;
-    onRelease: () => void;
+    onStartThumbMove: (value: number) => number;
+    onEndThumbMove: (value: number) => number;
+    onThumbRelease: () => void;
   };
-  let { view, start, end, disabled, onStart, onEnd, onRelease }: Props = $props();
+  let { view, start, end, disabled, onStartThumbMove, onEndThumbMove, onThumbRelease }: Props = $props();
 
   const ratio = (v: number) => Math.max(0, Math.min(1, (v - view.min) / (view.max - view.min)));
 
@@ -26,9 +26,9 @@
        front: つまみが右端で重なっても開始側をつかめるようにする -->
   <input type="range" id="start-slider" step="1" aria-label="開始" class={{ front: start > (view.min + view.max) / 2 }}
     min={view.min} max={view.max} value={start} aria-valuetext={range.format(start)} {disabled}
-    oninput={(e) => drag(e.currentTarget, onStart)} onchange={onRelease}>
+    oninput={(e) => drag(e.currentTarget, onStartThumbMove)} onchange={onThumbRelease}>
   <input type="range" id="end-slider" step="1" aria-label="終了"
     min={view.min} max={view.max} value={end} aria-valuetext={range.format(end)} {disabled}
-    oninput={(e) => drag(e.currentTarget, onEnd)} onchange={onRelease}>
+    oninput={(e) => drag(e.currentTarget, onEndThumbMove)} onchange={onThumbRelease}>
 </div>
 <div class="range-ends"><span id="view-min">{range.format(view.min)}</span><span id="view-max">{range.format(view.max)}</span></div>
