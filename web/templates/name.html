@@ -1,0 +1,14 @@
+{{define "title"}}表示名 - キリトリ{{end}}
+{{define "content"}}
+<h1>表示名</h1>
+<p>現在の表示名: <bdi>{{.User.DisplayName}}</bdi><span class="user-tag">#{{.User.Tag}}</span></p>
+<p class="notice">この名前は公開されます。本名は避けてください。<br># の後ろの ID は自動で付き、変更できません。</p>
+{{if .Page.Error}}<p class="error">{{.Page.Error}}</p>{{end}}
+<form method="post" action="/settings/name">
+  <label>新しい表示名
+    <input type="text" name="name" value="{{.Page.Name}}" required>
+  </label>
+  <p class="hint">1〜20文字で入力してください。</p>
+  <button type="submit" class="button">保存</button>
+</form>
+{{end}}

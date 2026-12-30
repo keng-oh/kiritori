@@ -47,6 +47,7 @@ type SessionStore interface {
 	CreateSession(ctx context.Context, tokenHash []byte, userID string, expiresAt time.Time) error
 	GetSessionUser(ctx context.Context, tokenHash []byte) (store.User, error)
 	DeleteSession(ctx context.Context, tokenHash []byte) error
+	UpdateDisplayName(ctx context.Context, userID, name string) error
 }
 
 // Authenticator runs the Google login. Exchange returns the user's subject ID.
@@ -70,7 +71,7 @@ type server struct {
 
 func New(d Deps) (http.Handler, error) {
 	s := &server{Deps: d, pages: map[string]*template.Template{}}
-	for _, name := range []string{"home", "new", "clip"} {
+	for _, name := range []string{"home", "new", "clip", "name"} {
 		t, err := template.ParseFS(web.FS, "templates/base.html", "templates/"+name+".html")
 		if err != nil {
 			return nil, err
@@ -95,6 +96,8 @@ func New(d Deps) (http.Handler, error) {
 		mux.HandleFunc("GET /login", s.login)
 		mux.HandleFunc("GET /auth/callback", s.authCallback)
 		mux.HandleFunc("POST /logout", s.logout)
+		mux.HandleFunc("GET /settings/name", s.nameForm)
+		mux.HandleFunc("POST /settings/name", s.updateName)
 		return s.withUser(mux), nil
 	}
 	return mux, nil

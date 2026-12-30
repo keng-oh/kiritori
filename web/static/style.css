@@ -18,6 +18,7 @@ input[type=text],input[type=number]{display:block;width:100%;padding:8px;font:in
 .logout{margin:0}
 .logout button{background:none;border:0;padding:0;font:inherit;color:inherit;text-decoration:underline;cursor:pointer}
 .hint,.meta{color:var(--muted);font-size:.9rem}
+.user-tag{color:var(--muted);font-size:.85em}
 .player-box,#player-wrap{position:relative;aspect-ratio:16/9;background:#000}
 .player-box iframe,#player-wrap iframe,#player{position:absolute;inset:0;width:100%;height:100%}
 .after{padding:12px;border:1px solid var(--muted);border-radius:4px}

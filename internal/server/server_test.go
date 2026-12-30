@@ -148,32 +148,54 @@ func (f *fakeAuth) Exchange(_ context.Context, code, verifier, nonce string) (st
 	return f.sub, f.err
 }
 
+// fakeTag is the tag of every user fakeSessions creates.
+const fakeTag = "a3f9k2"
+
 type fakeSessions struct {
-	users   map[string]store.User // key: string(tokenHash)
-	created map[string]time.Time
-	deleted [][]byte
+	users    map[string]store.User // key: string(tokenHash)
+	profiles map[string]store.User // key: user ID
+	created  map[string]time.Time
+	deleted  [][]byte
+	updates  []string // names passed to UpdateDisplayName
 }
 
 func newFakeSessions() *fakeSessions {
-	return &fakeSessions{users: map[string]store.User{}, created: map[string]time.Time{}}
+	return &fakeSessions{users: map[string]store.User{}, profiles: map[string]store.User{},
+		created: map[string]time.Time{}}
 }
 
+// UpsertUserByGoogleSub leaves an existing user's name and tag alone, like the real store.
 func (f *fakeSessions) UpsertUserByGoogleSub(_ context.Context, sub string) (store.User, error) {
-	return store.User{ID: "user-" + sub, DisplayName: "ユーザーabc123"}, nil
+	id := "user-" + sub
+	u, ok := f.profiles[id]
+	if !ok {
+		u = store.User{ID: id, DisplayName: "ユーザー", Tag: fakeTag}
+		f.profiles[id] = u
+	}
+	return u, nil
 }
 
 func (f *fakeSessions) CreateSession(_ context.Context, hash []byte, userID string, exp time.Time) error {
-	f.users[string(hash)] = store.User{ID: userID, DisplayName: "ユーザーabc123"}
+	f.users[string(hash)] = f.profiles[userID]
 	f.created[string(hash)] = exp
 	return nil
 }
 
+// GetSessionUser reads the current profile, so a rename shows up on the next request.
 func (f *fakeSessions) GetSessionUser(_ context.Context, hash []byte) (store.User, error) {
 	u, ok := f.users[string(hash)]
 	if !ok {
 		return store.User{}, store.ErrNotFound
 	}
-	return u, nil
+	return f.profiles[u.ID], nil
+}
+
+func (f *fakeSessions) UpdateDisplayName(_ context.Context, userID, name string) error {
+	f.updates = append(f.updates, name)
+	u := f.profiles[userID]
+	u.DisplayName = name
+	f.profiles[userID] = u
+	return nil
 }
 
 func (f *fakeSessions) DeleteSession(_ context.Context, hash []byte) error {
@@ -421,5 +443,25 @@ func TestLoginDisabled(t *testing.T) {
 	}
 	if body := request(h, "GET", "/").Body.String(); strings.Contains(body, "/login") {
 		t.Error("home mentions login while disabled")
+	}
+}
+
+func TestHeaderDisplayNameLink(t *testing.T) {
+	const link = `href="/settings/name"`
+	h, _, _, _ := newAuthServer(t)
+	sc := login(t, h)
+	for _, path := range []string{"/", "/new", "/c/abc1234567"} {
+		if body := request(h, "GET", path).Body.String(); strings.Contains(body, link) {
+			t.Errorf("anonymous %s shows the display name link", path)
+		}
+		body := request(h, "GET", path, sc).Body.String()
+		if !strings.Contains(body, link) || !strings.Contains(body, ">表示名</a>") {
+			t.Errorf("logged-in %s should link to /settings/name as 表示名", path)
+		}
+	}
+
+	disabled, _ := newTestServer(t, fakeResolver{})
+	if body := get(disabled, "/").Body.String(); strings.Contains(body, link) {
+		t.Error("display name link shown while login is disabled")
 	}
 }
