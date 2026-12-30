@@ -55,13 +55,19 @@ type NewClip struct {
 	UserID      *string
 }
 
-const clipColumns = `id, platform, source_id, title, source_title, start_sec, end_sec,
-	user_id::text, view_count, created_at`
+// users と JOIN する問い合わせでも共用するので、表名を付ける
+const clipColumns = `clips.id, clips.platform, clips.source_id, clips.title, clips.source_title,
+	clips.start_sec, clips.end_sec, clips.user_id::text, clips.view_count, clips.created_at`
+
+// scanDest は clipColumns の並びに対応する Scan 先を返す。
+func (c *Clip) scanDest() []any {
+	return []any{&c.ID, &c.Platform, &c.SourceID, &c.Title, &c.SourceTitle,
+		&c.StartSec, &c.EndSec, &c.UserID, &c.ViewCount, &c.CreatedAt}
+}
 
 func scanClip(row pgx.Row) (Clip, error) {
 	var c Clip
-	err := row.Scan(&c.ID, &c.Platform, &c.SourceID, &c.Title, &c.SourceTitle,
-		&c.StartSec, &c.EndSec, &c.UserID, &c.ViewCount, &c.CreatedAt)
+	err := row.Scan(c.scanDest()...)
 	return c, err
 }
 
