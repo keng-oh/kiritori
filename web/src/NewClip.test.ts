@@ -1096,6 +1096,15 @@ describe('「戻る」で作成画面に戻る', () => {
 });
 
 describe('上の段（動画全体のシークバー）', () => {
+  // Chromium は「戻る」で range の値を復元するとき、後から出る上の段の分だけずらして入れてしまう。jsdom では再現しない
+  test('ブラウザに、つまみの値を復元させない', async () => {
+    await loaded();
+    await duration(7200);
+    const ranges = [...document.querySelectorAll<HTMLInputElement>('input[type=range]')];
+    expect(ranges).toHaveLength(3);
+    for (const el of ranges) expect(el.getAttribute('autocomplete'), el.id).toBe('off');
+  });
+
   test('2 本のバーが何かを、時刻の行の中央に出す', async () => {
     await loaded();
     await duration(7200);
