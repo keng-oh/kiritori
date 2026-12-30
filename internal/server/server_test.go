@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -64,7 +65,7 @@ func TestPages(t *testing.T) {
 	h, _ := newTestServer(t, fakeResolver{})
 	for path, want := range map[string]int{
 		"/healthz": 200, "/": 200, "/new": 200, "/c/abc1234567": 200,
-		"/c/missing": 404, "/static/watch.js": 200, "/nope": 404,
+		"/c/missing": 404, "/static/watch.js": 200, "/static/range.js": 200, "/nope": 404,
 	} {
 		if got := get(h, path).Code; got != want {
 			t.Errorf("GET %s = %d, want %d", path, got, want)
@@ -105,6 +106,11 @@ func TestCreateClip(t *testing.T) {
 		{"bad url", with("url", "https://example.com"), nil, 400, 0},
 		{"non numeric", with("start", "abc"), nil, 400, 0},
 		{"negative start", with("start", "-1"), nil, 400, 0},
+		{"empty start", with("start", ""), nil, 400, 0},
+		{"empty end", with("end", ""), nil, 400, 0},
+		{"decimal start", with("start", "10.5"), nil, 400, 0},
+		{"decimal end", with("end", "40.5"), nil, 400, 0},
+		{"zero length", with("end", "10"), nil, 400, 0},
 		{"end before start", with("end", "5"), nil, 400, 0},
 		{"too long", with("end", "71"), nil, 400, 0},
 		{"exactly 60s", with("end", "70"), nil, http.StatusSeeOther, 1},
@@ -362,11 +368,15 @@ func TestCreateClipRecordsUser(t *testing.T) {
 }
 
 func TestLoginNotice(t *testing.T) {
-	const notice = "ログインすると一覧・ランキングに載り、編集・削除もできる"
+	const notice = "ログインして作ると、一覧・ランキングに載ります。"
 	h, _, _, _ := newAuthServer(t)
 
 	if body := request(h, "GET", "/new").Body.String(); !strings.Contains(body, notice) || !strings.Contains(body, `href="/login"`) {
 		t.Error("anonymous /new should show the login notice and link")
+	}
+	// 編集・削除はまだ無いので案内しない
+	if body := request(h, "GET", "/new").Body.String(); strings.Contains(body, "編集") || strings.Contains(body, "削除") {
+		t.Error("/new must not mention editing or deleting")
 	}
 	sc := login(t, h)
 	body := request(h, "GET", "/new", sc).Body.String()
@@ -421,5 +431,218 @@ func TestLoginDisabled(t *testing.T) {
 	}
 	if body := request(h, "GET", "/").Body.String(); strings.Contains(body, "/login") {
 		t.Error("home mentions login while disabled")
+	}
+}
+
+// element は HTML の要素1つ。hidden と inHeader は祖先の分も含む。
+type element struct {
+	tag              string
+	attrs            map[string]string
+	hidden, inHeader bool
+	inNav            bool
+	text             string
+}
+
+var (
+	tagPattern  = regexp.MustCompile(`<(/?)([a-zA-Z][a-zA-Z0-9]*)((?:\s+[^\s"'<>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>]+))?)*)\s*(/?)>`)
+	attrPattern = regexp.MustCompile(`([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+)))?`)
+)
+
+// elements はテンプレートが出す素直な HTML だけを読む簡易パーサー。
+func elements(body string) []*element {
+	var all, open []*element
+	last := 0
+	for _, m := range tagPattern.FindAllStringSubmatchIndex(body, -1) {
+		for _, e := range open {
+			e.text += body[last:m[0]]
+		}
+		last = m[1]
+		tag := strings.ToLower(body[m[4]:m[5]])
+		if body[m[2]:m[3]] == "/" {
+			for i := len(open) - 1; i >= 0; i-- {
+				if open[i].tag == tag {
+					open = open[:i]
+					break
+				}
+			}
+			continue
+		}
+		e := &element{tag: tag, attrs: map[string]string{}}
+		for _, a := range attrPattern.FindAllStringSubmatch(body[m[6]:m[7]], -1) {
+			e.attrs[strings.ToLower(a[1])] = a[2] + a[3] + a[4]
+		}
+		if n := len(open); n > 0 {
+			e.hidden, e.inHeader, e.inNav = open[n-1].hidden, open[n-1].inHeader, open[n-1].inNav
+		}
+		_, hidden := e.attrs["hidden"]
+		e.hidden = e.hidden || hidden
+		e.inHeader = e.inHeader || tag == "header"
+		e.inNav = e.inNav || tag == "nav"
+		all = append(all, e)
+		switch tag {
+		case "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr":
+		default:
+			if body[m[8]:m[9]] != "/" {
+				open = append(open, e)
+			}
+		}
+	}
+	return all
+}
+
+func find(els []*element, match func(*element) bool) []*element {
+	var found []*element
+	for _, e := range els {
+		if match(e) {
+			found = append(found, e)
+		}
+	}
+	return found
+}
+
+func byID(t *testing.T, els []*element, id string) *element {
+	t.Helper()
+	found := find(els, func(e *element) bool { return e.attrs["id"] == id })
+	if len(found) != 1 {
+		t.Fatalf("elements with id=%q = %d, want 1", id, len(found))
+	}
+	return found[0]
+}
+
+func hasClass(e *element, class string) bool {
+	for _, c := range strings.Fields(e.attrs["class"]) {
+		if c == class {
+			return true
+		}
+	}
+	return false
+}
+
+func TestHeader(t *testing.T) {
+	plain, _ := newTestServer(t, fakeResolver{})
+	auth, _, _, _ := newAuthServer(t)
+	sc := login(t, auth)
+
+	for _, path := range []string{"/", "/new", "/c/abc1234567"} {
+		for _, tt := range []struct {
+			name          string
+			body          string
+			login, logout bool
+		}{
+			{"login disabled", get(plain, path).Body.String(), false, false},
+			{"anonymous", request(auth, "GET", path).Body.String(), true, false},
+			{"logged in", request(auth, "GET", path, sc).Body.String(), false, true},
+		} {
+			t.Run(tt.name+" "+path, func(t *testing.T) {
+				els := elements(tt.body)
+				count := func(match func(*element) bool) int { return len(find(els, match)) }
+
+				if count(func(e *element) bool {
+					return e.inHeader && e.tag == "a" && e.attrs["href"] == "/" && strings.Contains(e.text, "キリトリ")
+				}) != 1 {
+					t.Error("header should have the logo linking to /")
+				}
+				if count(func(e *element) bool {
+					return e.inHeader && e.tag == "svg" && e.attrs["aria-hidden"] == "true"
+				}) == 0 {
+					t.Error("logo icon should be an inline svg with aria-hidden")
+				}
+				if count(func(e *element) bool {
+					return e.inHeader && e.inNav && e.tag == "a" && e.attrs["href"] == "/new" &&
+						hasClass(e, "button") && strings.Contains(e.text, "クリップ作成")
+				}) != 1 {
+					t.Error("header nav should have the クリップ作成 button")
+				}
+				gotLogin := count(func(e *element) bool {
+					return e.inHeader && e.inNav && e.tag == "a" && e.attrs["href"] == "/login"
+				}) == 1
+				gotLogout := count(func(e *element) bool {
+					return e.inHeader && e.inNav && e.tag == "form" && e.attrs["action"] == "/logout"
+				}) == 1
+				if gotLogin != tt.login || gotLogout != tt.logout {
+					t.Errorf("header login = %v, logout = %v, want %v, %v", gotLogin, gotLogout, tt.login, tt.logout)
+				}
+				if !tt.login && !tt.logout &&
+					(strings.Contains(tt.body, "ログイン") || strings.Contains(tt.body, "ログアウト")) {
+					t.Error("no login/logout text when login is disabled")
+				}
+			})
+		}
+	}
+}
+
+// JS が無効でも数値の直接入力で作成でき、JS が要る部品は見えない。
+func TestNewPageWithoutScript(t *testing.T) {
+	h, _ := newTestServer(t, fakeResolver{})
+	bad := url.Values{"url": {"https://youtu.be/dQw4w9WgXcQ"}, "start": {"40"}, "end": {"10"}, "title": {"ほげ"}}
+
+	for name, body := range map[string]string{
+		"new":        get(h, "/new").Body.String(),
+		"error page": post(h, bad).Body.String(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			els := elements(body)
+
+			for _, id := range []string{"start", "end"} {
+				e := byID(t, els, id)
+				if e.tag != "input" || e.attrs["type"] != "number" || e.attrs["name"] != id || e.hidden {
+					t.Errorf("#%s should be a visible number input: %v hidden=%v", id, e.attrs, e.hidden)
+				}
+			}
+
+			sliders := find(els, func(e *element) bool { return e.tag == "input" && e.attrs["type"] == "range" })
+			if len(sliders) != 2 {
+				t.Fatalf("range inputs = %d, want 2", len(sliders))
+			}
+			labels := map[string]bool{}
+			for _, e := range sliders {
+				labels[e.attrs["aria-label"]] = true
+				if _, named := e.attrs["name"]; named || e.attrs["step"] != "1" || !e.hidden {
+					t.Errorf("slider should be hidden, step=1, without name: %v hidden=%v", e.attrs, e.hidden)
+				}
+			}
+			if !labels["開始"] || !labels["終了"] {
+				t.Errorf("slider aria-labels = %v, want 開始 and 終了", labels)
+			}
+
+			buttons := find(els, func(e *element) bool { return e.tag == "button" })
+			for _, label := range []string{"5秒戻す", "再生 / 一時停止", "5秒進む",
+				"再生位置を開始にする", "再生位置を終了にする", "この範囲をプレビュー"} {
+				var n int
+				for _, b := range buttons {
+					if strings.Contains(b.text, label) {
+						n++
+						if !b.hidden || b.attrs["type"] != "button" {
+							t.Errorf("button %q should be hidden and type=button: %v hidden=%v", label, b.attrs, b.hidden)
+						}
+					}
+				}
+				if n != 1 {
+					t.Errorf("buttons %q = %d, want 1", label, n)
+				}
+			}
+			for _, id := range []string{"set-start", "set-end", "preview"} {
+				byID(t, els, id)
+			}
+
+			var submit []*element
+			for _, b := range buttons {
+				if !b.inHeader && b.attrs["type"] == "submit" {
+					submit = append(submit, b)
+				}
+				if strings.Contains(b.text, "読み込む") {
+					t.Error("the video loads automatically; no 読み込む button")
+				}
+			}
+			if len(submit) != 1 || strings.TrimSpace(submit[0].text) != "クリップを作成してリンクを発行" || submit[0].hidden {
+				t.Errorf("submit button should read クリップを作成してリンクを発行")
+			}
+
+			// range.js は new.js より先に読み込む
+			r, n := strings.Index(body, `src="/static/range.js"`), strings.Index(body, `src="/static/new.js"`)
+			if r < 0 || n < 0 || r > n {
+				t.Errorf("range.js (at %d) must be loaded before new.js (at %d)", r, n)
+			}
+		})
 	}
 }
