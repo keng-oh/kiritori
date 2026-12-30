@@ -1,0 +1,812 @@
+/// <reference types="vite/client" />
+// 作成画面。部品の内部には触れず、DOM と偽の YT.Player だけで確かめる。
+import { afterEach, beforeEach, describe, expect, test, vi, type Mock } from 'vitest';
+import template from '../templates/new.html?raw';
+
+const A = 'aaaaaaaaaaa';
+const B = 'bbbbbbbbbbb';
+const C = 'ccccccccccc';
+const url = (id: string) => `https://www.youtube.com/watch?v=${id}`;
+
+const PlayerState = { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 };
+
+type Options = {
+  host?: string;
+  videoId: string;
+  playerVars?: Record<string, unknown>;
+  events?: { onReady?: (e: unknown) => void; onStateChange?: (e: unknown) => void };
+};
+type Range = { videoId: string; startSeconds: number; endSeconds: number };
+
+let players: FakePlayer[];
+
+// 本物の YT.Player は、準備が終わるまで loadVideoById などのメソッドを持たない。
+class FakePlayer {
+  options: Options;
+  videoId: string; // いま表示している動画
+  time = 0;
+  duration = 0;
+  state = PlayerState.UNSTARTED;
+  declare loadVideoById: Mock;
+  declare playVideo: Mock;
+  declare pauseVideo: Mock;
+  declare seekTo: Mock;
+  declare getCurrentTime: () => number;
+  declare getPlayerState: () => number;
+  declare getDuration: () => number;
+
+  constructor(target: string | HTMLElement, options: Options) {
+    const el = typeof target === 'string' ? document.getElementById(target) : target;
+    if (!el) throw new Error('player target not found');
+    const frame = document.createElement('iframe');
+    frame.id = el.id;
+    el.replaceWith(frame);
+    this.options = options;
+    this.videoId = options.videoId;
+    players.push(this);
+  }
+
+  ready() {
+    this.loadVideoById = vi.fn((v: string | Range) => {
+      this.videoId = typeof v === 'string' ? v : v.videoId;
+    });
+    this.playVideo = vi.fn();
+    this.pauseVideo = vi.fn();
+    this.seekTo = vi.fn();
+    this.getCurrentTime = () => this.time;
+    this.getPlayerState = () => this.state;
+    this.getDuration = () => this.duration;
+    this.options.events?.onReady?.({ target: this });
+  }
+
+  change(state: number) {
+    this.state = state;
+    this.options.events?.onStateChange?.({ target: this, data: state });
+  }
+}
+
+const api = window as unknown as { onYouTubeIframeAPIReady?: () => void };
+
+let svelte: typeof import('svelte');
+let app: Record<string, unknown> | undefined;
+let pageErrors: unknown[];
+const onError = (e: ErrorEvent) => {
+  pageErrors.push(e.error ?? e.message);
+  e.preventDefault();
+};
+
+async function settle() {
+  for (let i = 0; i < 3; i++) {
+    await new Promise((r) => setTimeout(r, 0));
+    await svelte.tick();
+  }
+}
+
+// ページを開き直した状態にする（history は残す）
+async function newPage() {
+  if (app) await svelte.unmount(app);
+  app = undefined;
+  vi.unstubAllGlobals();
+  vi.resetModules();
+  delete api.onYouTubeIframeAPIReady;
+  players = [];
+  document.head.innerHTML = '';
+  document.body.innerHTML = '';
+  svelte = await import('svelte');
+}
+
+type Props = { url: string; start: string; end: string; title: string };
+const empty: Props = { url: '', start: '', end: '', title: '' };
+
+async function render(props: Partial<Props> = {}) {
+  const { default: NewClip } = await import('./NewClip.svelte');
+  app = svelte.mount(NewClip, { target: document.body, props: { ...empty, ...props } });
+  svelte.flushSync();
+  await settle();
+}
+
+async function apiReady() {
+  vi.stubGlobal('YT', { Player: FakePlayer, PlayerState });
+  expect(api.onYouTubeIframeAPIReady, 'window.onYouTubeIframeAPIReady').toBeTypeOf('function');
+  api.onYouTubeIframeAPIReady!();
+  await settle();
+}
+
+function $<T extends HTMLElement = HTMLElement>(id: string): T {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`#${id} not found`);
+  return el as T;
+}
+const field = (name: keyof Props) => {
+  const el = document.querySelector<HTMLInputElement>(`#clip-form input[name="${name}"]`);
+  if (!el) throw new Error(`input[name=${name}] not found`);
+  return el;
+};
+const values = () => ({
+  url: field('url').value,
+  start: field('start').value,
+  end: field('end').value,
+  title: field('title').value,
+});
+const times = () => [field('start').value, field('end').value];
+const thumbs = () => [$<HTMLInputElement>('start-slider').value, $<HTMLInputElement>('end-slider').value];
+const ends = () => [$('view-min').textContent?.trim(), $('view-max').textContent?.trim()];
+const disabled = () => [$<HTMLInputElement>('start-slider').disabled, $<HTMLInputElement>('end-slider').disabled];
+const length = () => ($('length').textContent ?? '').replace(/\s+/g, ' ').trim();
+const cssVar = (name: string) => Number($('slider').style.getPropertyValue(name));
+
+// 部品を hidden で隠しても、そもそも描かなくても、見えないことに変わりはない
+const shown = (el: Element | null | undefined) => !!el && !el.closest('[hidden]');
+const buttons = (label: string) =>
+  [...document.querySelectorAll('button')].filter((b) => b.textContent?.trim() === label);
+const playerButtons = [
+  ['back5', '5秒戻す'],
+  ['play', '再生 / 一時停止'],
+  ['forward5', '5秒進む'],
+  ['set-start', '再生位置を開始にする'],
+  ['set-end', '再生位置を終了にする'],
+  ['preview', 'この範囲をプレビュー'],
+] as const;
+const playerParts = () => [
+  document.getElementById('player-wrap'),
+  document.getElementById('start-slider'),
+  document.getElementById('end-slider'),
+  ...playerButtons.map(([id]) => document.getElementById(id)),
+];
+
+function send(el: HTMLElement, type: string) {
+  el.dispatchEvent(new Event(type, { bubbles: true }));
+}
+async function input(el: HTMLInputElement, value: string) {
+  el.value = value;
+  send(el, 'input');
+  await settle();
+}
+// ブラウザで欄を書き換えて確定したときと同じく input → change の順
+async function enter(name: keyof Props, value: string) {
+  await input(field(name), value);
+  send(field(name), 'change');
+  await settle();
+}
+const drag = (id: 'start-slider' | 'end-slider', value: number) => input($<HTMLInputElement>(id), String(value));
+async function release(id: 'start-slider' | 'end-slider') {
+  send($(id), 'change');
+  await settle();
+}
+async function click(id: string) {
+  $(id).click();
+  await settle();
+}
+
+const player = () => players[players.length - 1];
+async function playerReady() {
+  player().ready();
+  await settle();
+}
+async function duration(seconds: number) {
+  player().duration = seconds;
+  player().change(PlayerState.PLAYING);
+  await settle();
+}
+
+// 動画を読み込んで、プレーヤーの準備まで終えた状態
+async function loaded(props: Partial<Props> = {}) {
+  await render(props);
+  await apiReady();
+  if (!props.url) await input(field('url'), url(A));
+  expect(players, 'YT.Player').toHaveLength(1);
+  await playerReady();
+}
+
+beforeEach(async () => {
+  history.replaceState(null, '');
+  pageErrors = [];
+  window.addEventListener('error', onError);
+  await newPage();
+});
+
+afterEach(async () => {
+  if (app) await svelte.unmount(app);
+  app = undefined;
+  window.removeEventListener('error', onError);
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  expect(pageErrors, '画面で例外が出た').toEqual([]);
+});
+
+describe('フォームの形', () => {
+  test('今と同じ送信先・ラベル・name・id の入力欄がある', async () => {
+    await render();
+    const form = $<HTMLFormElement>('clip-form');
+    expect(form.getAttribute('method')).toBe('post');
+    expect(form.getAttribute('action')).toBe('/clips');
+
+    const control = (label: string) => {
+      const l = [...form.querySelectorAll('label')].find((e) => e.textContent?.trim().startsWith(label));
+      expect(l, `label ${label}`).toBeDefined();
+      return l!.control as HTMLInputElement;
+    };
+    const u = control('YouTubeのURL');
+    expect([u.id, u.name, u.type, u.required]).toEqual(['url', 'url', 'text', true]);
+    expect(u.placeholder).toBe('https://www.youtube.com/watch?v=...');
+    const s = control('開始（秒）');
+    expect([s.id, s.name, s.type, s.min, s.required]).toEqual(['start', 'start', 'number', '0', true]);
+    const e = control('終了（秒）');
+    expect([e.id, e.name, e.type, e.min, e.required]).toEqual(['end', 'end', 'number', '1', true]);
+    const t = control('クリップのタイトル');
+    expect([t.name, t.type, t.maxLength, t.required]).toEqual(['title', 'text', 100, true]);
+  });
+
+  test('ボタン・案内・クラス・aria-live が今と同じ', async () => {
+    await loaded();
+    for (const [id, label] of playerButtons) {
+      expect(buttons(label), label).toHaveLength(1);
+      expect(buttons(label)[0].id).toBe(id);
+      expect(buttons(label)[0].type).toBe('button');
+      expect($(id).hasAttribute('data-needs-player') || !!$(id).closest('[data-needs-player]')).toBe(true);
+    }
+    const submit = buttons('クリップを作成してリンクを発行');
+    expect(submit).toHaveLength(1);
+    expect(submit[0].type).toBe('submit');
+    expect(submit[0].classList.contains('button') && submit[0].classList.contains('submit')).toBe(true);
+    expect([...document.querySelectorAll('button')].filter((b) => b.type === 'submit')).toHaveLength(1);
+    expect(document.body.textContent).not.toContain('読み込む');
+
+    for (const sel of ['.controls #play', '.slider#slider #start-slider', '.slider#slider #end-slider',
+      '.range-ends #view-min', '.range-ends #view-max', '.times #start', '.times #end',
+      '.times #set-start', '.times #set-end', '#player-wrap iframe']) {
+      expect(document.querySelector(sel), sel).not.toBeNull();
+    }
+    expect(document.querySelector('.hint')?.textContent?.trim()).toBe('長さは1〜60秒です。');
+    expect($('length').getAttribute('aria-live')).toBe('polite');
+
+    for (const [id, label] of [['start-slider', '開始'], ['end-slider', '終了']]) {
+      const sl = $<HTMLInputElement>(id);
+      expect(sl.type).toBe('range');
+      expect(sl.step).toBe('1');
+      expect(sl.hasAttribute('name')).toBe(false);
+      expect(sl.getAttribute('aria-label')).toBe(label);
+    }
+  });
+
+  test('送信は普通のフォーム送信で、4 つの値がそのまま送られる', async () => {
+    await loaded();
+    await enter('title', 'ほげ');
+    expect(Object.fromEntries(new FormData($<HTMLFormElement>('clip-form')))).toEqual({
+      url: url(A), start: '0', end: '30', title: 'ほげ',
+    });
+    const e = new Event('submit', { bubbles: true, cancelable: true });
+    $('clip-form').dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(false);
+  });
+
+  test('サーバーから渡された値が、そのままの文字として入る', async () => {
+    const props = { url: 'https://youtu.be/x?a="<b>&amp;', start: '40', end: '10', title: ' <script>"\'</script> &lt; ' };
+    await render(props);
+    expect(values()).toEqual(props);
+    expect(document.querySelector('#clip-form script')).toBeNull();
+  });
+
+  // テンプレートが値を置く属性と new.ts が読む属性が食い違うと、値が黙って消える
+  test('new.ts は #new-clip の data-* の値を入力欄に入れる', async () => {
+    const tag = template.match(/<div\b[^>]*\bid="new-clip"[^>]*>/)?.[0];
+    expect(tag, 'new.html の <div id="new-clip">').toBeDefined();
+    const want = { URL: 'https://youtu.be/x?a="<', Start: '12', End: '34', Title: '<"題">' };
+    const target = document.createElement('div');
+    target.id = 'new-clip';
+    const attrs = [...tag!.matchAll(/(data-[\w-]+)="\{\{[^}]*\.Page\.Form\.(\w+)[^}]*\}\}"/g)];
+    expect(attrs.map((m) => m[2]).sort()).toEqual(['End', 'Start', 'Title', 'URL']);
+    for (const [, attr, key] of attrs) target.setAttribute(attr, want[key as keyof typeof want]);
+    document.body.appendChild(target);
+    await import('./new');
+    await settle();
+    expect(values()).toEqual({ url: want.URL, start: want.Start, end: want.End, title: want.Title });
+  });
+});
+
+describe('動画の読み込み', () => {
+  test('開いただけでは、プレーヤーの部品も長さの文も出ない', async () => {
+    await render();
+    expect(document.querySelector('script[src="https://www.youtube.com/iframe_api"]')).not.toBeNull();
+    for (const el of playerParts()) expect(shown(el), el?.id).toBe(false);
+    expect(times()).toEqual(['', '']);
+    expect(length()).toBe('');
+    await apiReady();
+    expect(players).toHaveLength(0);
+    for (const el of playerParts()) expect(shown(el), el?.id).toBe(false);
+    expect(length()).toBe('');
+  });
+
+  test('URL を入れると読み込み、部品が出て、0 と 30 が入る', async () => {
+    await render();
+    await apiReady();
+    await input(field('url'), url(A));
+    expect(players).toHaveLength(1);
+    expect(player().options).toMatchObject({
+      host: 'https://www.youtube-nocookie.com', videoId: A, playerVars: { rel: 0, playsinline: 1 },
+    });
+    for (const el of playerParts()) expect(shown(el), el?.id).toBe(true);
+    expect(times()).toEqual(['0', '30']);
+    expect(thumbs()).toEqual(['0', '30']);
+    expect(ends()).toEqual(['0:00', '3:00']);
+    expect(length()).toBe('切り抜きの長さ: 30秒');
+    expect($('length').querySelector('.seconds')?.textContent).toBe('30秒');
+    expect($('length').querySelector('.error')).toBeNull();
+  });
+
+  test('URL でない文字では読み込まない', async () => {
+    await render();
+    await apiReady();
+    await input(field('url'), 'https://example.com/watch?v=' + A);
+    expect(players).toHaveLength(0);
+    for (const el of playerParts()) expect(shown(el), el?.id).toBe(false);
+  });
+
+  test('渡された URL は API の準備ができたら読み込み、値は変えない', async () => {
+    const props = { url: url(A), start: '100', end: '130', title: 't' };
+    await render(props);
+    expect(players).toHaveLength(0);
+    await apiReady();
+    expect(players.map((p) => p.videoId)).toEqual([A]);
+    await playerReady();
+    await duration(600);
+    expect(values()).toEqual(props);
+  });
+
+  test.each([['5', ''], ['', '40']])('開始 %j・終了 %j のように片方でも入っていれば、0 と 30 を入れない', async (start, end) => {
+    await loaded({ url: url(A), start, end });
+    await duration(600);
+    expect(times()).toEqual([start, end]);
+  });
+
+  test('別の動画に替えると同じプレーヤーで読み直し、同じ動画や不正な URL では読み直さない', async () => {
+    await loaded();
+    await enter('start', '10');
+    await enter('end', '50');
+    await input(field('url'), `https://youtu.be/${A}`);
+    await input(field('url'), 'https://youtu.be/');
+    expect(player().loadVideoById).not.toHaveBeenCalled();
+    await input(field('url'), url(B));
+    expect(players).toHaveLength(1);
+    expect(player().loadVideoById).toHaveBeenCalledTimes(1);
+    expect(player().videoId).toBe(B);
+    expect(times()).toEqual(['10', '50']);
+  });
+});
+
+describe('準備が終わる前に URL を替える (#54)', () => {
+  test.each([
+    [[A, B]],
+    [[A, B, C]],
+    [[A, B, A]],
+  ])('%j: 例外にならず、最後の動画になる', async (ids) => {
+    await render();
+    await apiReady();
+    for (const id of ids) await input(field('url'), url(id));
+    expect(pageErrors).toEqual([]);
+    await playerReady();
+    expect(player().videoId).toBe(ids[ids.length - 1]);
+    expect(document.querySelectorAll('#player-wrap iframe')).toHaveLength(1);
+  });
+
+  test('API の読み込み前に替えても、最後の動画になる', async () => {
+    await render();
+    await input(field('url'), url(A));
+    await input(field('url'), url(B));
+    await apiReady();
+    await playerReady();
+    expect(player().videoId).toBe(B);
+  });
+
+  test('準備の前にボタンを押しても例外にならない', async () => {
+    await render();
+    await apiReady();
+    await input(field('url'), url(A));
+    for (const [id] of playerButtons) await click(id);
+    expect(pageErrors).toEqual([]);
+    expect(times()).toEqual(['0', '30']);
+  });
+});
+
+describe('入力欄とスライダーの連動', () => {
+  test('入力欄を変えると、つまみ・読み上げ・塗り・両端の時刻が合う', async () => {
+    await loaded();
+    await enter('start', '80');
+    await enter('end', '110');
+    expect(thumbs()).toEqual(['80', '110']);
+    expect($('start-slider').getAttribute('aria-valuetext')).toBe('1:20');
+    expect($('end-slider').getAttribute('aria-valuetext')).toBe('1:50');
+    expect(ends()).toEqual(['0:00', '3:00']);
+    expect(cssVar('--from')).toBeCloseTo(80 / 180);
+    expect(cssVar('--to')).toBeCloseTo(110 / 180);
+    expect(length()).toBe('切り抜きの長さ: 30秒');
+  });
+
+  test('1 時間より後ろへ移り、また戻っても、つまみの value が合う', async () => {
+    await loaded();
+    await enter('start', '3600');
+    await enter('end', '3630');
+    expect(ends()).toEqual(['58:45', '1:01:45']);
+    expect(thumbs()).toEqual(['3600', '3630']);
+    expect([$<HTMLInputElement>('start-slider').min, $<HTMLInputElement>('end-slider').max]).toEqual(['3525', '3705']);
+    await enter('start', '10');
+    await enter('end', '40');
+    expect(ends()).toEqual(['0:00', '3:00']);
+    expect(thumbs()).toEqual(['10', '40']);
+  });
+
+  test('開始のつまみは、表示範囲の中央より右にあるときだけ前面にする', async () => {
+    await loaded();
+    expect($('start-slider').classList.contains('front')).toBe(false);
+    await enter('end', '150');
+    await enter('start', '91');
+    expect($('start-slider').classList.contains('front')).toBe(true);
+    await enter('start', '90');
+    expect($('start-slider').classList.contains('front')).toBe(false);
+  });
+
+  test('つまみを動かすと入力欄に入る', async () => {
+    await loaded();
+    await drag('end-slider', 45);
+    expect(times()).toEqual(['0', '45']);
+    await drag('start-slider', 20);
+    expect(times()).toEqual(['20', '45']);
+    expect(length()).toBe('切り抜きの長さ: 25秒');
+    expect(cssVar('--from')).toBeCloseTo(20 / 180);
+    expect($('start-slider').getAttribute('aria-valuetext')).toBe('0:20');
+  });
+
+  test('終了のつまみは 60 秒で止まり、動かし続けても先へ行かない', async () => {
+    await loaded();
+    for (const v of [100, 120, 180]) {
+      await drag('end-slider', v);
+      expect(times()).toEqual(['0', '60']);
+      expect(thumbs()).toEqual(['0', '60']);
+    }
+  });
+
+  test('開始のつまみは 60 秒で止まり、動かし続けても先へ行かない', async () => {
+    await loaded();
+    await enter('end', '130');
+    await enter('start', '100');
+    for (const v of [50, 40, 30]) {
+      await drag('start-slider', v);
+      expect(times()).toEqual(['70', '130']);
+      expect(thumbs()).toEqual(['70', '130']);
+    }
+  });
+
+  test('つまみは 1 秒で止まり、もう片方は動かない', async () => {
+    await loaded();
+    for (const v of [30, 40]) {
+      await drag('start-slider', v);
+      expect(times()).toEqual(['29', '30']);
+      expect(thumbs()).toEqual(['29', '30']);
+    }
+    await enter('start', '10');
+    for (const v of [5, 0]) {
+      await drag('end-slider', v);
+      expect(times()).toEqual(['10', '11']);
+      expect(thumbs()).toEqual(['10', '11']);
+    }
+  });
+
+  test('表示範囲は、動かしている間は変えず、つまみを離したときに取り直す', async () => {
+    await loaded();
+    await enter('end', '170');
+    await enter('start', '150');
+    expect(ends()).toEqual(['0:00', '3:00']);
+    await drag('end-slider', 180); // 右端に触れる
+    expect(ends()).toEqual(['0:00', '3:00']);
+    await release('end-slider');
+    expect(ends()).toEqual(['1:15', '4:15']);
+    expect(thumbs()).toEqual(['150', '180']);
+    expect(times()).toEqual(['150', '180']);
+  });
+
+  test('手で打った値は書き換えない', async () => {
+    await loaded();
+    await enter('end', '040');
+    expect(field('end').value).toBe('040');
+    await enter('start', '010');
+    expect(field('start').value).toBe('010');
+    expect(thumbs()).toEqual(['10', '40']);
+  });
+});
+
+describe('正しくない区間', () => {
+  const EMPTY = '切り抜きの長さ: -（開始と終了を入力してください）';
+  const NOT_INT = '切り抜きの長さ: -（開始と終了は0以上の整数にしてください）';
+  const out = (n: number) => `切り抜きの長さ: ${n}秒（1〜60秒にしてください）`;
+
+  test.each<['start' | 'end', string, string]>([
+    ['start', '', EMPTY],
+    ['end', '', EMPTY],
+    ['start', '-1', NOT_INT],
+    ['end', '130.5', NOT_INT],
+    ['end', '161', out(61)],
+    ['end', '100', out(0)],
+    ['end', '90', out(-10)],
+  ])('%s=%j: 理由が出てスライダーは止まり、位置と両端は変わらない', async (name, value, want) => {
+    await loaded();
+    await enter('end', '130');
+    await enter('start', '100');
+    const before = { thumbs: thumbs(), ends: ends() };
+    expect(disabled()).toEqual([false, false]);
+
+    await enter(name, value);
+    expect(length()).toBe(want);
+    expect($('length').querySelector('.error')).not.toBeNull();
+    expect(disabled()).toEqual([true, true]);
+    expect({ thumbs: thumbs(), ends: ends() }).toEqual(before);
+    expect(field(name).value).toBe(value);
+
+    await enter(name, name === 'start' ? '110' : '140');
+    expect(disabled()).toEqual([false, false]);
+    expect(thumbs()).toEqual(times());
+    expect($('length').querySelector('.error')).toBeNull();
+  });
+
+  test('一度も正しくなっていなければ、0〜180 秒の両端につまみを置く', async () => {
+    await loaded({ url: url(A), start: '40', end: '10' });
+    expect(disabled()).toEqual([true, true]);
+    expect(thumbs()).toEqual(['0', '180']);
+    expect(ends()).toEqual(['0:00', '3:00']);
+    expect([cssVar('--from'), cssVar('--to')]).toEqual([0, 1]);
+    expect(length()).toBe(out(-30));
+    await duration(15);
+    expect(thumbs()).toEqual(['0', '15']);
+    expect(ends()).toEqual(['0:00', '0:15']);
+    expect(times()).toEqual(['40', '10']);
+  });
+
+  test('動画を読み込む前でも、片方を打てば理由が出る', async () => {
+    await render();
+    await enter('start', '5');
+    expect(length()).toBe(EMPTY);
+  });
+
+  test('長さの欄は、文が変わらなければ書き換えない', async () => {
+    await loaded();
+    const changes: MutationRecord[] = [];
+    const observer = new MutationObserver((m) => changes.push(...m));
+    observer.observe($('length'), { childList: true, characterData: true, subtree: true, attributes: true });
+    await drag('end-slider', 30);
+    await input(field('start'), '0');
+    await input(field('title'), 'ほげ');
+    await duration(600);
+    changes.push(...observer.takeRecords());
+    observer.disconnect();
+    expect(changes).toEqual([]);
+  });
+});
+
+describe('動画の長さ', () => {
+  test('長さを超えた終了には一言添え、値は変えない', async () => {
+    await loaded({ url: url(A), start: '90', end: '130' });
+    await duration(100);
+    expect(length()).toBe('切り抜きの長さ: 40秒（動画の長さを超えています）');
+    expect(times()).toEqual(['90', '130']);
+    expect(disabled()).toEqual([false, false]);
+    await enter('start', '0');
+    expect(length()).toBe('切り抜きの長さ: 130秒（1〜60秒にしてください）（動画の長さを超えています）');
+  });
+
+  test('onReady で分かる長さも使い、小数は切り捨てる', async () => {
+    await render();
+    await apiReady();
+    await input(field('url'), url(A));
+    player().duration = 15.7;
+    await playerReady();
+    expect(times()).toEqual(['0', '15']);
+    expect(thumbs()).toEqual(['0', '15']);
+    expect(ends()).toEqual(['0:00', '0:15']);
+    expect(length()).toBe('切り抜きの長さ: 15秒');
+  });
+
+  test('0 が返っても、前の長さを保つ', async () => {
+    await loaded();
+    await duration(15);
+    await duration(0);
+    await enter('end', '20');
+    expect(length()).toBe('切り抜きの長さ: 20秒（動画の長さを超えています）');
+    expect(ends()[1]).toBe('0:20');
+  });
+
+  test('自動で入れた 0 と 30 は、触られていなければ動画に合わせる', async () => {
+    await loaded();
+    await duration(15);
+    expect(times()).toEqual(['0', '15']);
+    await input(field('url'), url(B));
+    expect(times()).toEqual(['0', '30']);
+    expect(length()).toBe('切り抜きの長さ: 30秒'); // 前の動画の長さは捨てる
+    await duration(600);
+    expect(times()).toEqual(['0', '30']);
+    expect(ends()).toEqual(['0:00', '3:00']);
+  });
+
+  test.each<[string, () => Promise<void>, string[]]>([
+    ['入力欄', () => enter('end', '20'), ['0', '20']],
+    ['スライダー', () => drag('end-slider', 20), ['0', '20']],
+    ['再生位置のボタン', async () => {
+      player().time = 20;
+      await click('set-end');
+    }, ['0', '20']],
+  ])('%sで触った値は、別の動画に替えても直さない', async (_, touch, want) => {
+    await loaded();
+    await touch();
+    await input(field('url'), url(B));
+    await duration(15);
+    expect(times()).toEqual(want);
+    expect(length()).toContain('（動画の長さを超えています）');
+  });
+
+  test('正しくない間に長さが分かったら、直したときに表示範囲を取り直す', async () => {
+    await loaded();
+    await enter('end', '');
+    await duration(100);
+    await enter('end', '30');
+    expect(ends()).toEqual(['0:00', '1:40']);
+  });
+});
+
+describe('ボタン', () => {
+  test.each<[number, number, string, string, string[]]>([
+    [20.9, 0, '10', '40', ['20', '40']], // 収まるなら終了は動かない
+    [100.4, 0, '0', '30', ['100', '130']],
+    [100.4, 100, '0', '30', ['99', '100']],
+    [0, 0, '80', '100', ['0', '30']],
+  ])('再生位置 %d (長さ %d) を開始にする', async (time, seconds, start, end, want) => {
+    await loaded({ url: url(A), start, end });
+    if (seconds) await duration(seconds);
+    player().time = time;
+    await click('set-start');
+    expect(times()).toEqual(want);
+    expect(thumbs()).toEqual(want);
+    expect(disabled()).toEqual([false, false]);
+  });
+
+  test.each<[number, number, string, string, string[]]>([
+    [12.2, 0, '0', '30', ['0', '13']], // 収まるなら開始は動かない
+    [100.4, 0, '0', '30', ['71', '101']],
+    [100.4, 100, '0', '30', ['70', '100']],
+    [0, 0, '10', '40', ['0', '1']],
+  ])('再生位置 %d (長さ %d) を終了にする', async (time, seconds, start, end, want) => {
+    await loaded({ url: url(A), start, end });
+    if (seconds) await duration(seconds);
+    player().time = time;
+    await click('set-end');
+    expect(times()).toEqual(want);
+    expect(thumbs()).toEqual(want);
+  });
+
+  test('表示範囲の外の再生位置を指定すると、範囲が追従する', async () => {
+    await loaded();
+    player().time = 3600;
+    await click('set-start');
+    expect(times()).toEqual(['3600', '3630']);
+    expect(thumbs()).toEqual(['3600', '3630']);
+    expect(ends()).toEqual(['58:45', '1:01:45']);
+  });
+
+  test('5 秒戻す・5 秒進む（0 秒より前へは行かない）', async () => {
+    await loaded();
+    player().time = 10;
+    await click('back5');
+    await click('forward5');
+    player().time = 3;
+    await click('back5');
+    expect(player().seekTo.mock.calls).toEqual([[5, true], [15, true], [0, true]]);
+  });
+
+  test('再生中は一時停止し、それ以外は再生する', async () => {
+    await loaded();
+    player().state = PlayerState.PLAYING;
+    await click('play');
+    expect([player().pauseVideo.mock.calls.length, player().playVideo.mock.calls.length]).toEqual([1, 0]);
+    for (const state of [PlayerState.PAUSED, PlayerState.ENDED, PlayerState.CUED]) {
+      player().state = state;
+      await click('play');
+    }
+    expect([player().pauseVideo.mock.calls.length, player().playVideo.mock.calls.length]).toEqual([1, 3]);
+  });
+
+  test('プレビューは、いまの動画と区間を渡す。逆転や空欄では何もしない', async () => {
+    await loaded();
+    await enter('end', '130');
+    await enter('start', '100');
+    await click('preview');
+    expect(player().loadVideoById.mock.calls).toEqual([[{ videoId: A, startSeconds: 100, endSeconds: 130 }]]);
+    await enter('end', '90');
+    await click('preview');
+    await enter('end', '');
+    await click('preview');
+    expect(player().loadVideoById).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('「戻る」で作成画面に戻る', () => {
+  // ブラウザは部品の後始末をせずにページを離れる。離れる瞬間の history.state を持ち帰る
+  async function comeBack(props: Partial<Props> = {}) {
+    const state = history.state;
+    await newPage();
+    history.replaceState(state, '');
+    await render(props);
+  }
+  const typed = { url: url(A), start: '12', end: '34', title: '<"題">' };
+
+  test('change で 4 つの値が保存され、戻ると入る', async () => {
+    await render();
+    for (const name of ['url', 'start', 'end', 'title'] as const) await enter(name, typed[name]);
+    await comeBack();
+    expect(values()).toEqual(typed);
+  });
+
+  test('change が起きなくても、送信で保存される', async () => {
+    await render();
+    for (const name of ['url', 'start', 'end', 'title'] as const) await input(field(name), typed[name]);
+    $('clip-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await settle();
+    await comeBack();
+    expect(values()).toEqual(typed);
+  });
+
+  test('消した値は空のまま戻る（渡された値に戻らない）', async () => {
+    await render(typed);
+    await enter('end', '');
+    await enter('title', '');
+    await comeBack(typed);
+    expect(values()).toEqual({ ...typed, end: '', title: '' });
+  });
+
+  test('戻った画面は、動画を読み込んでも値を変えず、表示が入力欄と合う', async () => {
+    await loaded();
+    await enter('end', '3630');
+    await enter('start', '3600');
+    await comeBack();
+    await apiReady();
+    expect(players.map((p) => p.videoId)).toEqual([A]);
+    await playerReady();
+    await duration(7200);
+    expect(times()).toEqual(['3600', '3630']);
+    expect(thumbs()).toEqual(['3600', '3630']);
+    expect(length()).toBe('切り抜きの長さ: 30秒');
+  });
+
+  test('自動で入れた 0 と 30 も保存される', async () => {
+    await render();
+    await apiReady();
+    await input(field('url'), url(A));
+    await comeBack();
+    expect(values()).toEqual({ url: url(A), start: '0', end: '30', title: '' });
+  });
+
+  test('長さが分かって直した終了も保存される', async () => {
+    await loaded();
+    await duration(15);
+    await comeBack();
+    expect(times()).toEqual(['0', '15']);
+  });
+
+  test.each([
+    ['set-start', ['100', '130']],
+    ['set-end', ['70', '100']],
+  ])('%s のボタンだけで変えた値も保存される', async (id, want) => {
+    await loaded({ url: url(A), start: '10', end: '40', title: 't' });
+    player().time = 100;
+    await click(id);
+    await comeBack();
+    expect(values()).toEqual({ url: url(A), start: want[0], end: want[1], title: 't' });
+  });
+
+  test('つまみは、動かしている間は保存せず、離したら保存する', async () => {
+    await loaded();
+    const replace = vi.spyOn(history, 'replaceState');
+    for (let v = 31; v <= 50; v++) await drag('end-slider', v);
+    expect(replace).not.toHaveBeenCalled();
+    await release('end-slider');
+    replace.mockRestore();
+    await comeBack();
+    expect(times()).toEqual(['0', '50']);
+  });
+});
