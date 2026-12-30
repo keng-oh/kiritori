@@ -39,6 +39,15 @@ func TestCheckDisplayName(t *testing.T) {
 		{"right-to-left override", "た\u202eろう", errNameChars},
 		{"inner ideographic space", "山田\u3000太郎", errNameChars},
 		{"hangul filler", "\u3164", errNameChars},
+		{"braille blank", "\u2800", errNameChars},
+		{"inner braille blank", "た\u2800ろう", errNameChars},
+		{"only variation selector", "\ufe0f", errNameChars},
+		{"only supplementary variation selector", "\U000e0100", errNameChars},
+		{"only combining mark", "\u0301", errNameChars},
+		{"only combining marks and space", "\u0301 \u0301", errNameChars},
+		{"emoji with variation selector", "\u2764\ufe0f", ""},
+		{"kanji with variation selector", "葛\U000e0100城", ""},
+		{"letter with combining mark", "e\u0301", ""},
 		{"invalid UTF-8", "た\xffろう", errNameChars},
 		{"half-width hash", "たろう#a3f9k2", errNameHash},
 		{"full-width hash", "たろう＃1", errNameHash},
@@ -57,7 +66,7 @@ func TestCheckDisplayName(t *testing.T) {
 
 // shownName is how a name and its tag appear on a page.
 func shownName(name string) string {
-	return name + `<span class="user-tag">#` + fakeTag + `</span>`
+	return `<bdi>` + name + `</bdi><span class="user-tag">#` + fakeTag + `</span>`
 }
 
 var (
@@ -111,6 +120,10 @@ func TestNameForm(t *testing.T) {
 	if got := inputValue(t, body); got != "ユーザー" {
 		t.Errorf("input value = %q, want the current name", got)
 	}
+	// ブラウザは maxlength を UTF-16 単位で数えるので付けない。長さはサーバーが見る
+	if tag := nameInput.FindString(body); strings.Contains(tag, "maxlength") {
+		t.Errorf("name input must not have maxlength: %s", tag)
+	}
 	if css := get(h, "/static/style.css").Body.String(); !strings.Contains(css, ".user-tag") {
 		t.Error("style.css has no .user-tag rule")
 	}
@@ -125,6 +138,8 @@ func TestUpdateName(t *testing.T) {
 		{" \u3000 はなこ \r\n", "はなこ"},
 		{"  " + strings.Repeat("あ", 20) + "  ", strings.Repeat("あ", 20)},
 		{"Taro Yamada", "Taro Yamada"},
+		{strings.Repeat("🎉", 20), strings.Repeat("🎉", 20)}, // UTF-16 では 40 単位
+		{strings.Repeat("𠮷", 20), strings.Repeat("𠮷", 20)},
 		{"ユーザー", "ユーザー"}, // ほかの人の名前と同じでもよい
 	}
 	for i, tt := range tests {
@@ -204,6 +219,9 @@ func TestUpdateNameRejected(t *testing.T) {
 					t.Errorf("input value = %q, want %q", got, tt.name)
 				}
 			}
+			if !strings.Contains(body, shownName("ユーザー")) {
+				t.Error("current name on the page must stay the saved one")
+			}
 			if len(ss.updates) != 0 || ss.profiles["user-g-sub"].DisplayName != "ユーザー" {
 				t.Errorf("name must not be saved: %q", ss.updates)
 			}
@@ -215,7 +233,8 @@ func TestUpdateNameBadRequest(t *testing.T) {
 	for label, body := range map[string]string{
 		"no name field": "",
 		"broken escape": "name=%zz",
-		"too large":     "name=" + strings.Repeat("a", maxFormBytes),
+		// name は正しい値。本文全体の上限だけを超える
+		"too large": url.Values{"name": {"たろう"}, "pad": {strings.Repeat("a", maxFormBytes)}}.Encode(),
 	} {
 		t.Run(label, func(t *testing.T) {
 			h, _, _, ss := newAuthServer(t)
