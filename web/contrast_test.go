@@ -3,6 +3,7 @@ package web
 import (
 	"io/fs"
 	"math"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -220,21 +221,45 @@ func TestColorsOnlyInRoot(t *testing.T) {
 func TestNoColorsInMarkupOrScripts(t *testing.T) {
 	// インライン SVG の fill="#..." や、JS から直接塗る色を拾う
 	color := regexp.MustCompile(`(?i)(fill|stroke|stop-color|color|background)\s*[:=]\s*["']?(#[0-9a-f]{3,8}\b|rgba?\(|hsla?\()|\sstyle="`)
-	err := fs.WalkDir(FS, ".", func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || strings.HasSuffix(path, ".css") {
-			return err
-		}
-		b, err := FS.ReadFile(path)
+	// Svelte と TypeScript のソースは埋め込まれないので、ディレクトリから読む
+	for _, fsys := range []fs.FS{FS, os.DirFS("src")} {
+		err := fs.WalkDir(fsys, ".", func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || strings.HasSuffix(path, ".css") {
+				return err
+			}
+			b, err := fs.ReadFile(fsys, path)
+			if err != nil {
+				return err
+			}
+			if m := color.Find(b); m != nil {
+				t.Errorf("%s: %q (colors belong in style.css :root, no style attributes)", path, m)
+			}
+			return nil
+		})
 		if err != nil {
-			return err
+			t.Fatal(err)
 		}
-		if m := color.Find(b); m != nil {
-			t.Errorf("%s: %q (colors belong in style.css :root, no style attributes)", path, m)
-		}
-		return nil
-	})
+	}
+}
+
+// 部品の <style> に色や配置を書くと、style.css のテストが見落とす。
+func TestNoStyleBlocksInComponents(t *testing.T) {
+	names, err := fs.Glob(os.DirFS("src"), "*.svelte")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(names) == 0 {
+		t.Fatal("no .svelte files in web/src")
+	}
+	style := regexp.MustCompile(`(?m)^\s*<style[\s>]`)
+	for _, name := range names {
+		b, err := os.ReadFile("src/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if style.Match(b) {
+			t.Errorf("%s has a <style> block; put the rules in static/style.css", name)
+		}
 	}
 }
 

@@ -12,4 +12,4 @@
 <p class="meta">{{.Page.Clip.StartSec}}秒 〜 {{.Page.Clip.EndSec}}秒（{{.Page.Length}}秒）{{if .Page.Clip.SourceTitle}} / 元動画: {{.Page.Clip.SourceTitle}}{{end}}</p>
 <p id="after" class="after">続きは元の動画でどうぞ → <a href="https://www.youtube.com/watch?v={{.Page.Clip.SourceID}}&amp;t={{.Page.Clip.EndSec}}s" target="_blank" rel="noopener">YouTubeで続きを見る</a></p>
 {{end}}
-{{define "scripts"}}<script src="/static/watch.js"></script>{{end}}
+{{define "scripts"}}<script type="module" src="/static/dist/watch.js"></script>{{end}}
