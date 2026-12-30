@@ -627,7 +627,8 @@ func TestNewPageWithoutScript(t *testing.T) {
 
 			var submit []*element
 			for _, b := range buttons {
-				if !b.inHeader && b.attrs["type"] == "submit" {
+				// type を省略した button は submit になる
+				if typ := b.attrs["type"]; !b.inHeader && (typ == "submit" || typ == "") {
 					submit = append(submit, b)
 				}
 				if strings.Contains(b.text, "読み込む") {

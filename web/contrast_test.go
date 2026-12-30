@@ -143,6 +143,33 @@ func TestContrast(t *testing.T) {
 	check("--button-fg", "--button-to", 4.5)
 }
 
+// 変数の比が足りていても、使う側が別の色を指していれば意味が無いので、宣言も見る。
+func TestColorUsage(t *testing.T) {
+	rules := cssRules(t)
+	button, body := declsFor(rules, ".button"), declsFor(rules, "body")
+
+	for _, tt := range []struct{ selector, want string }{
+		{".button", "var(--button-fg)"},
+		{"a", "var(--link)"},
+		{"body", "var(--fg)"},
+		{".error", "var(--danger)"},
+	} {
+		if got := declsFor(rules, tt.selector)["color"]; got != tt.want {
+			t.Errorf("%s color = %q, want %s", tt.selector, got, tt.want)
+		}
+	}
+
+	bg := button["background"] + " " + button["background-image"]
+	if !strings.Contains(bg, "var(--button-from)") || !strings.Contains(bg, "var(--button-to)") ||
+		strings.Contains(bg, "--accent") {
+		t.Errorf(".button background = %q, want --button-from and --button-to, not --accent", bg)
+	}
+	if body["background"] != "var(--bg)" && body["background-color"] != "var(--bg)" {
+		t.Errorf("body background = %q, background-color = %q, want var(--bg)",
+			body["background"], body["background-color"])
+	}
+}
+
 func TestPlaceholderColor(t *testing.T) {
 	for _, r := range cssRules(t) {
 		for _, s := range r.selectors {
@@ -159,6 +186,16 @@ func TestPlaceholderColor(t *testing.T) {
 	t.Error("::placeholder must use color:var(--muted)")
 }
 
+// isPlayerBackground は、直接 #000 を書いてよいプレーヤーの黒い下地かを返す。
+func isPlayerBackground(r cssRule, property string) bool {
+	for _, s := range r.selectors {
+		if s != ".player-box" && s != "#player-wrap" {
+			return false
+		}
+	}
+	return property == "background" || property == "background-color"
+}
+
 func TestColorsOnlyInRoot(t *testing.T) {
 	color := regexp.MustCompile(`(?i)#[0-9a-f]{3,8}\b|\b(rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(`)
 	roots := 0
@@ -169,7 +206,7 @@ func TestColorsOnlyInRoot(t *testing.T) {
 		}
 		for _, d := range r.decls {
 			for _, c := range color.FindAllString(d[1], -1) {
-				if c != "#000" && c != "#000000" { // プレーヤーの黒い下地
+				if (c != "#000" && c != "#000000") || !isPlayerBackground(r, d[0]) {
 					t.Errorf("%s { %s: %s }: color %q outside :root", strings.Join(r.selectors, ","), d[0], d[1], c)
 				}
 			}
@@ -218,8 +255,25 @@ func TestHiddenAttributeWins(t *testing.T) {
 }
 
 func TestFocusVisible(t *testing.T) {
-	if !strings.Contains(readCSS(t), ":focus-visible") {
-		t.Error("style.css has no :focus-visible rule")
+	visible := false
+	for _, r := range cssRules(t) {
+		selectors := strings.Join(r.selectors, ",")
+		if !strings.Contains(selectors, ":focus-visible") {
+			continue
+		}
+		for _, d := range r.decls {
+			if d[0] != "outline" {
+				continue
+			}
+			if f := strings.Fields(d[1]); len(f) == 0 || f[0] == "none" || f[0] == "0" || f[0] == "0px" {
+				t.Errorf("%s { outline: %s } hides the focus ring", selectors, d[1])
+			} else {
+				visible = true
+			}
+		}
+	}
+	if !visible {
+		t.Error("style.css has no :focus-visible rule with a visible outline")
 	}
 }
 
