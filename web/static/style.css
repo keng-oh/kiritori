@@ -36,6 +36,7 @@ button{color:var(--fg);background:var(--card);border:1px solid var(--line)}
 .logout{margin:0}
 .logout button{background:none;border:0;padding:0;color:var(--link);text-decoration:underline}
 .hint,.meta{color:var(--muted);font-size:.9rem}
+.user-tag{color:var(--muted);font-size:.85em}
 /* プレーヤーは 200x200 以上。角丸や上に重ねる部品は付けない（YouTube の規約） */
 .player-box,#player-wrap{position:relative;width:100%;aspect-ratio:16/9;min-height:200px;background:#000}
 .player-box iframe,#player-wrap iframe,#player{position:absolute;inset:0;width:100%;height:100%}

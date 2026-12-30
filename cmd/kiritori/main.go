@@ -26,6 +26,11 @@ func main() {
 		addr = ":8080"
 	}
 
+	trustedProxies, err := server.ParseTrustedProxies(os.Getenv("KIRITORI_TRUSTED_PROXIES"))
+	if err != nil {
+		log.Fatalf("KIRITORI_TRUSTED_PROXIES: %v", err)
+	}
+
 	if err := store.Migrate(ctx, dbURL); err != nil {
 		log.Fatalf("migrate: %v", err)
 	}
@@ -35,7 +40,7 @@ func main() {
 	}
 	defer st.Close()
 
-	deps := server.Deps{Store: st, Resolver: youtube.NewClient()}
+	deps := server.Deps{Store: st, Resolver: youtube.NewClient(), TrustedProxies: trustedProxies}
 	if clientID := os.Getenv("GOOGLE_CLIENT_ID"); clientID != "" {
 		baseURL := strings.TrimRight(os.Getenv("KIRITORI_BASE_URL"), "/")
 		deps.Auth = auth.NewGoogle(ctx, clientID, os.Getenv("GOOGLE_CLIENT_SECRET"), baseURL+"/auth/callback")
