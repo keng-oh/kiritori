@@ -809,6 +809,16 @@ describe('「戻る」で作成画面に戻る', () => {
     expect(values()).toEqual({ url: url(A), start: want[0], end: want[1], title: 't' });
   });
 
+  // エラー画面は POST /clips の応答。/clips のまま保存すると、戻ったときに GET /clips になって 405 が出る
+  test('エラー画面で保存すると、戻る先が /new になる', async () => {
+    history.replaceState(null, '', '/clips');
+    await render(typed);
+    await enter('title', '直した題');
+    expect(location.pathname).toBe('/new');
+    await comeBack();
+    expect(values()).toEqual({ ...typed, title: '直した題' });
+  });
+
   test('つまみは、動かしている間は保存せず、離したら保存する', async () => {
     await loaded();
     const replace = vi.spyOn(history, 'replaceState');
