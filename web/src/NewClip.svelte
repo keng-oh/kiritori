@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import ClipLength from './ClipLength.svelte';
+  import OverviewSlider from './OverviewSlider.svelte';
   import RangeSlider from './RangeSlider.svelte';
   import * as range from './range';
   import { formatTime, parseTime } from './time';
@@ -110,6 +111,16 @@
     return endSec;
   }
 
+  // 上の段の枠を動かすと、区間も一緒に移る。返すのは、実際に採用した左端
+  function moveFrame(min: number): number {
+    const moved = range.moveView(min, startSec, endSec, duration);
+    start = formatTime(moved.start);
+    end = formatTime(moved.end);
+    view = moved.view;
+    edited(false);
+    return moved.view.min;
+  }
+
   // ---- 「戻る」への備え ----
   // change と submit で保存し、change が出ないまま離れる場合に pagehide でも保存する。
   // pagehide だけにしないのは、再読み込みでは pagehide での保存が残らないため。
@@ -207,6 +218,11 @@
     player?.seekTo(Math.max(0, player.getCurrentTime() + sec), true);
   }
 
+  // 枠を離したときに呼ぶ。ここで表示範囲を取り直さないのは、置いた枠が動かないようにするため
+  function seekToStart() {
+    player?.seekTo(startSec, true);
+  }
+
   function togglePlay() {
     if (!player) return;
     if (player.getPlayerState() === YT.PlayerState.PLAYING) player.pauseVideo();
@@ -233,6 +249,10 @@
     <button type="button" id="forward5" hidden={!loaded} onclick={() => seekBy(5)}>5秒進む</button>
   </div>
   <div hidden={!loaded}>
+    {#if range.hasOverview(duration)}
+      <OverviewSlider view={shownView} total={range.overviewEnd(duration, shownView)} disabled={!valid}
+        onMove={moveFrame} onRelease={seekToStart} />
+    {/if}
     <RangeSlider view={shownView} start={thumbs.start} end={thumbs.end} disabled={!valid}
       onStartThumbMove={moveStartThumb} onEndThumbMove={moveEndThumb} onThumbRelease={() => syncSlider(true)} />
   </div>
