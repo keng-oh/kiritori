@@ -509,7 +509,7 @@ describe('入力欄とスライダーの連動', () => {
 
   test('終了のつまみは 60 秒で止まり、動かし続けても先へ行かない', async () => {
     await loaded();
-    for (const v of [100, 120, 180]) {
+    for (const v of [80, 100, 120]) {
       await drag('end-slider', v);
       expect(times()).toEqual(['0:00', '1:00']);
       expect(thumbs()).toEqual(['0', '60']);
@@ -520,7 +520,7 @@ describe('入力欄とスライダーの連動', () => {
     await loaded();
     await enter('end', '130');
     await enter('start', '100');
-    for (const v of [50, 40, 30]) {
+    for (const v of [68, 62, 56]) {
       await drag('start-slider', v);
       expect(times()).toEqual(['1:10', '2:10']);
       expect(thumbs()).toEqual(['70', '130']);
@@ -1305,7 +1305,7 @@ describe('上の段（動画全体のシークバー）', () => {
   test('区間が正しくない間は操作できず、枠は最後の正しい位置のまま。直すと操作できる', async () => {
     await middle();
     const before = overview();
-    for (const bad of ['', 'abc', '2:00:00', '59:00']) {
+    for (const bad of ['', 'abc', '2:00:00', '3:00:00', '59:00']) {
       await enter('end', bad);
       expect(bar().disabled, bad).toBe(true);
       expect(overview(), bad).toEqual(before);

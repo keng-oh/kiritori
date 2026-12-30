@@ -134,8 +134,8 @@ test('view: 取り直すと区間が中央。0 秒と動画の長さからはみ
 });
 
 test('view: つまみが端に触れていなければ、表示範囲は変わらない', () => {
-  const current = { min: 1000, max: 1180 };
-  for (const [s, e] of [[1001, 1030], [1080, 1110], [1150, 1179]]) {
+  const current = { min: 1000, max: 1120 };
+  for (const [s, e] of [[1001, 1030], [1045, 1075], [1090, 1119]]) {
     expect(R.view(s, e, 7200, current), `${s}-${e}`).toEqual(current);
   }
 });
@@ -147,26 +147,26 @@ test('view: 0 秒と上限の端は、触れていても変わらない', () => 
 });
 
 test('view: 端に触れたら取り直す', () => {
-  const current = { min: 1000, max: 1180 };
-  for (const [s, e] of [[1000, 1030], [1150, 1180]]) {
+  const current = { min: 1000, max: 1120 };
+  for (const [s, e] of [[1000, 1030], [1090, 1120]]) {
     const v = R.view(s, e, 7200, current);
     checkView(v, s, e, 7200);
     checkCentered(v, s, e);
   }
   // 長さが不明なら上限は無いので、右端も取り直す
-  const v = R.view(150, 180, 0, { min: 0, max: 180 });
-  checkView(v, 150, 180, 0);
-  checkCentered(v, 150, 180);
+  const v = R.view(90, 120, 0, { min: 0, max: 120 });
+  checkView(v, 90, 120, 0);
+  checkCentered(v, 90, 120);
 });
 
 test('view: 範囲の外の区間には追従する', () => {
-  const current = { min: 0, max: 180 };
-  for (const [s, e] of [[3600, 3630], [170, 200], [181, 182]]) {
+  const current = { min: 0, max: 120 };
+  for (const [s, e] of [[3600, 3630], [110, 140], [121, 122]]) {
     const v = R.view(s, e, 7200, current);
     checkView(v, s, e, 7200);
     checkCentered(v, s, e);
   }
-  const back = R.view(10, 40, 7200, { min: 3525, max: 3705 });
+  const back = R.view(10, 40, 7200, { min: 3525, max: 3645 });
   expect(back).toEqual({ min: 0, max: 120 });
 });
 
