@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -35,6 +36,7 @@ const (
 type ClipStore interface {
 	CreateClip(ctx context.Context, in store.NewClip) (store.Clip, error)
 	GetClip(ctx context.Context, id string) (store.Clip, error)
+	RecordView(ctx context.Context, clipID string, ip netip.Addr, userAgent string, at time.Time) error
 }
 
 // VideoResolver checks a video exists and is embeddable, returning its title.
@@ -62,6 +64,8 @@ type Deps struct {
 	// Auth と Sessions の両方がそろったときだけログイン機能が有効になる
 	Auth     Authenticator
 	Sessions SessionStore
+	// ここに含まれる接続元からの X-Forwarded-For だけを信じる
+	TrustedProxies []netip.Prefix
 }
 
 type server struct {
@@ -92,6 +96,7 @@ func New(d Deps) (http.Handler, error) {
 	mux.HandleFunc("GET /new", s.newForm)
 	mux.HandleFunc("POST /clips", s.createClip)
 	mux.HandleFunc("GET /c/{id}", s.showClip)
+	mux.HandleFunc("POST /c/{id}/view", s.recordView)
 	if s.loginEnabled() {
 		mux.HandleFunc("GET /login", s.login)
 		mux.HandleFunc("GET /auth/callback", s.authCallback)
@@ -358,4 +363,19 @@ func (s *server) showClip(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, r, http.StatusOK, "clip", clipPage{Clip: clip, Length: clip.EndSec - clip.StartSec})
+}
+
+func (s *server) recordView(w http.ResponseWriter, r *http.Request) {
+	err := s.Store.RecordView(r.Context(), r.PathValue("id"),
+		clientIP(r, s.TrustedProxies), r.UserAgent(), time.Now())
+	if errors.Is(err, store.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		log.Printf("record view: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
