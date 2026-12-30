@@ -15,11 +15,16 @@ const maxNameRunes = 20
 func checkDisplayName(name string) string {
 	unusable := func(r rune) bool {
 		// Other_Default_Ignorable は印字可能扱いでも画面に出ない文字(U+3164 など)
-		return !unicode.IsPrint(r) || unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r)
+		// U+2800(点字の空白)も同じく画面に出ない
+		return !unicode.IsPrint(r) || unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r) || r == '\u2800'
 	}
+	// 結合文字・異体字セレクタは前の文字を飾るだけなので、それと空白しか無い名前は見えない。
+	// ❤️ や異体字の漢字で使うので、一律には禁じない
+	visible := func(r rune) bool { return !unicode.Is(unicode.M, r) && !unicode.IsSpace(r) }
 	switch n := utf8.RuneCountInString(name); {
 	// 不正な UTF-8 は U+FFFD(印字可能)として読まれるので、別に確かめる
-	case !utf8.ValidString(name) || strings.ContainsFunc(name, unusable):
+	case !utf8.ValidString(name) || strings.ContainsFunc(name, unusable),
+		name != "" && !strings.ContainsFunc(name, visible):
 		return "表示名に使えない文字が含まれています。"
 	// 他人の固有IDを装えないようにする
 	case strings.ContainsAny(name, "#＃"):
