@@ -5,7 +5,7 @@ YouTube動画の好きな場面を時間指定でクリップし、リンクで�
 
 ## 方針
 
-- Go（標準ライブラリ中心）+ PostgreSQL、画面はSSR（`html/template`）+ 少量のJS
+- Go（標準ライブラリ中心）+ PostgreSQL、画面はSSR（`html/template`）。操作で画面が変わる部品は Svelte、画面を持たない処理は TypeScript
 - クリップは最長60秒、時間は整数秒
 - 匿名でも作成できるが、編集・削除・一覧/ランキング掲載はログイン（Googleのみ）ユーザーのクリップのみ
 - 匿名クリップは30日間再生されなければ自動削除
@@ -14,14 +14,19 @@ YouTube動画の好きな場面を時間指定でクリップし、リンクで�
 
 ## 開発
 
+必要なもの: Go（版は `go.mod`）、Docker（開発用 DB）、Node.js 26（版は `.node-version`。npm を含む）。
+Node.js は JS のビルドとテストにだけ使う。ビルドした実行ファイルは Node.js の無い環境で動く。
+
 ```
 cp .env.example .env   # 初回のみ。POSTGRES_PASSWORD を変更し、DATABASE_URL も揃える
 docker compose up -d   # PostgreSQL 起動（ホスト側ポートは POSTGRES_PORT、既定 5433）
 set -a; . ./.env; set +a
-make run               # 起動時に migration を自動適用。http://localhost:8080
-make test              # DATABASE_URL があればDB統合テストも実行
-make test-js           # ブラウザ側の JS のテスト（Node が必要。パッケージは不要）
-make check             # CIと同じチェック（gofmt・go vet・テスト・test-js。Node が必要）
+make run               # JS をビルドして起動。起動時に migration を自動適用。http://localhost:8080
+make build             # JS をビルドし、bin/kiritori に埋め込む
+make js                # JS だけをビルド（web/static/dist/。コミットしない）
+make test              # Go のテスト。DATABASE_URL があればDB統合テストも実行
+make test-js           # ブラウザ側の型の検査とテスト
+make check             # CIと同じチェック（gofmt・go vet・JS のビルド・テスト・test-js）
 ```
 
 環境変数は `.env.example` を参照。
@@ -57,5 +62,5 @@ make check             # CIと同じチェック（gofmt・go vet・テスト・
 cmd/kiritori/   エントリポイント
 internal/       server, store, auth, youtube(oEmbed), jobs
 migrations/     SQLマイグレーション
-web/            templates, static
+web/            templates, static, src（Svelte / TypeScript）
 ```

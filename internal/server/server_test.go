@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -162,7 +163,9 @@ func TestPages(t *testing.T) {
 	h, _ := newTestServer(t, fakeResolver{})
 	for path, want := range map[string]int{
 		"/healthz": 200, "/": 200, "/new": 200, "/c/abc1234567": 200,
-		"/c/missing": 404, "/static/watch.js": 200, "/static/range.js": 200, "/nope": 404,
+		"/c/missing": 404, "/nope": 404,
+		// TypeScript へ移したので、元のスクリプトは配らない
+		"/static/new.js": 404, "/static/range.js": 404, "/static/watch.js": 404,
 	} {
 		if got := get(h, path).Code; got != want {
 			t.Errorf("GET %s = %d, want %d", path, got, want)
@@ -230,6 +233,135 @@ func TestCreateClip(t *testing.T) {
 				t.Fatalf("Location = %q", rec.Header().Get("Location"))
 			}
 		})
+	}
+}
+
+const timestampMessage = "開始と終了は 1:21:32 の形で入力してください。"
+
+func clipValues(start, end string) url.Values {
+	return url.Values{"url": {"https://youtu.be/dQw4w9WgXcQ"}, "start": {start}, "end": {end}, "title": {"ほげ"}}
+}
+
+// hms は、テストの相手方の値を 時:分:秒 で作る。秒だけの形は 5 桁までしか送れないため。
+func hms(sec int) string {
+	return fmt.Sprintf("%d:%02d:%02d", sec/3600, sec/60%60, sec%60)
+}
+
+func TestCreateClipReadsTimestamps(t *testing.T) {
+	for _, c := range timestampCases(t) {
+		if c.Seconds == nil {
+			continue
+		}
+		t.Run(fmt.Sprintf("%q", c.Input), func(t *testing.T) {
+			// 長さが 30 秒になる相手を組み合わせる。例の値は、できるだけ終了に使う
+			n := *c.Seconds
+			form, start, end := clipValues(hms(n-30), c.Input), n-30, n
+			if n < 30 {
+				form, start, end = clipValues(c.Input, hms(n+30)), n, n+30
+			}
+			h, fs := newTestServer(t, fakeResolver{})
+			if rec := post(h, form); rec.Code != http.StatusSeeOther {
+				t.Fatalf("status = %d, want 303 (form %v)", rec.Code, form)
+			}
+			if len(fs.created) != 1 || fs.created[0].StartSec != start || fs.created[0].EndSec != end {
+				t.Fatalf("created = %+v, want %d-%d", fs.created, start, end)
+			}
+		})
+	}
+}
+
+// formValues は、エラー画面がフォームに戻した開始と終了の値を返す。
+func formValues(t *testing.T, body string) [2]string {
+	t.Helper()
+	mount := byID(t, elements(body), "new-clip")
+	return [2]string{html.UnescapeString(mount.attrs["data-start"]), html.UnescapeString(mount.attrs["data-end"])}
+}
+
+func TestCreateClipRejectsUnreadableTimestamps(t *testing.T) {
+	for _, c := range timestampCases(t) {
+		if c.Seconds != nil {
+			continue
+		}
+		// 前後の空白は、今までどおりサーバーが除いてから画面に戻す
+		kept := strings.TrimSpace(c.Input)
+		for _, pair := range [][2]string{{c.Input, "1:00"}, {"0:10", c.Input}} {
+			t.Run(fmt.Sprintf("%q", pair), func(t *testing.T) {
+				h, fs := newTestServer(t, fakeResolver{})
+				rec := post(h, clipValues(pair[0], pair[1]))
+				if rec.Code != http.StatusBadRequest || len(fs.created) != 0 {
+					t.Fatalf("status = %d, stored = %d; want 400, 0", rec.Code, len(fs.created))
+				}
+				body := rec.Body.String()
+				if !strings.Contains(body, timestampMessage) {
+					t.Errorf("body missing %q", timestampMessage)
+				}
+				want := pair
+				if pair[0] == c.Input {
+					want[0] = kept
+				} else {
+					want[1] = kept
+				}
+				if got := formValues(t, body); got != want {
+					t.Errorf("form values = %q, want %q", got, want)
+				}
+			})
+		}
+	}
+}
+
+// 読めるが長さが外れる値も、直さずに入力した形のまま戻す。
+func TestCreateClipKeepsTypedTimestamps(t *testing.T) {
+	for _, pair := range [][2]string{{"81:32", "4892"}, {"１：２０", "1:19"}, {"0:00", "1:01"}} {
+		h, fs := newTestServer(t, fakeResolver{})
+		rec := post(h, clipValues(pair[0], pair[1]))
+		if rec.Code != http.StatusBadRequest || len(fs.created) != 0 {
+			t.Fatalf("%q: status = %d, stored = %d; want 400, 0", pair, rec.Code, len(fs.created))
+		}
+		if body := rec.Body.String(); !strings.Contains(body, "クリップの長さは1〜60秒にしてください。") {
+			t.Errorf("%q: body missing the length message", pair)
+		} else if got := formValues(t, body); got != pair {
+			t.Errorf("form values = %q, want %q", got, pair)
+		}
+	}
+}
+
+// rangedStore は、GetClip が返すクリップの区間を差し替える。
+type rangedStore struct {
+	*fakeStore
+	start, end int
+}
+
+func (s rangedStore) GetClip(ctx context.Context, id string) (store.Clip, error) {
+	c, err := s.fakeStore.GetClip(ctx, id)
+	c.StartSec, c.EndSec = s.start, s.end
+	return c, err
+}
+
+func TestClipPageShowsTimestamps(t *testing.T) {
+	for _, tt := range []struct {
+		start, end int
+		want       string
+	}{
+		{10, 40, "0:10 〜 0:40（30秒）"},
+		{80, 110, "1:20 〜 1:50（30秒）"},
+		{3570, 3600, "59:30 〜 1:00:00（30秒）"},
+		{4892, 4922, "1:21:32 〜 1:22:02（30秒）"},
+	} {
+		h, err := New(Deps{Store: rangedStore{&fakeStore{}, tt.start, tt.end}, Resolver: fakeResolver{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := get(h, "/c/abc1234567").Body.String()
+		if text := visibleText(body); !strings.Contains(text, tt.want) {
+			t.Errorf("clip page missing %q", tt.want)
+		}
+		// 表示だけを変える。再生する区間と続きのリンクは秒のまま
+		for _, want := range []string{fmt.Sprintf(`data-start="%d"`, tt.start),
+			fmt.Sprintf(`data-end="%d"`, tt.end), fmt.Sprintf("&amp;t=%ds", tt.end)} {
+			if !strings.Contains(body, want) {
+				t.Errorf("clip page missing %q", want)
+			}
+		}
 	}
 }
 
@@ -690,80 +822,119 @@ func TestHeader(t *testing.T) {
 	}
 }
 
-// JS が無効でも数値の直接入力で作成でき、JS が要る部品は見えない。
-func TestNewPageWithoutScript(t *testing.T) {
+// 作成画面のフォームは JS が描くので、サーバーは入力値を #new-clip の data-* に置く。
+func TestNewPageMountPoint(t *testing.T) {
 	h, _ := newTestServer(t, fakeResolver{})
-	bad := url.Values{"url": {"https://youtu.be/dQw4w9WgXcQ"}, "start": {"40"}, "end": {"10"}, "title": {"ほげ"}}
+	// URL の欄の値は、属性の文脈しだいで html/template が %22 などに変えてしまう
+	odd := url.Values{
+		"url":   {`https://example.com/?a="<b>&c='d' あ`},
+		"start": {`4"0<`},
+		"end":   {`<10>`},
+		"title": {`</div><script>alert("x")</script> &lt; 'ほげ'`},
+	}
+	ok := url.Values{"url": {"https://youtu.be/dQw4w9WgXcQ?t=5&x=1"}, "start": {"40"}, "end": {"10"}, "title": {"ほげ"}}
 
-	for name, body := range map[string]string{
-		"new":        get(h, "/new").Body.String(),
-		"error page": post(h, bad).Body.String(),
+	for _, tt := range []struct {
+		name  string
+		rec   *httptest.ResponseRecorder
+		form  url.Values
+		error string
+	}{
+		{"new", get(h, "/new"), url.Values{}, ""},
+		{"error page", post(h, ok), ok, "クリップの長さは1〜60秒にしてください。"},
+		{"error page with markup", post(h, odd), odd, "YouTubeのURLを正しく入力してください。"},
+		{"javascript: url", post(h, url.Values{"url": {"javascript:alert(1)"}}),
+			url.Values{"url": {"javascript:alert(1)"}}, "YouTubeのURLを正しく入力してください。"},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
+			body := tt.rec.Body.String()
 			els := elements(body)
-
-			for _, id := range []string{"start", "end"} {
-				e := byID(t, els, id)
-				if e.tag != "input" || e.attrs["type"] != "number" || e.attrs["name"] != id || e.hidden {
-					t.Errorf("#%s should be a visible number input: %v hidden=%v", id, e.attrs, e.hidden)
-				}
+			mount := byID(t, els, "new-clip")
+			if mount.tag != "div" || mount.hidden {
+				t.Errorf("#new-clip should be a visible div: <%s> hidden=%v", mount.tag, mount.hidden)
 			}
 
-			sliders := find(els, func(e *element) bool { return e.tag == "input" && e.attrs["type"] == "range" })
-			if len(sliders) != 2 {
-				t.Fatalf("range inputs = %d, want 2", len(sliders))
-			}
-			labels := map[string]bool{}
-			for _, e := range sliders {
-				labels[e.attrs["aria-label"]] = true
-				if _, named := e.attrs["name"]; named || e.attrs["step"] != "1" || !e.hidden {
-					t.Errorf("slider should be hidden, step=1, without name: %v hidden=%v", e.attrs, e.hidden)
+			for attr, field := range map[string]string{"data-start": "start", "data-end": "end", "data-title": "title"} {
+				got, found := mount.attrs[attr]
+				if want := tt.form.Get(field); !found || html.UnescapeString(got) != want {
+					t.Errorf("%s = %q (found %v), want %q", attr, html.UnescapeString(got), found, want)
 				}
 			}
-			if !labels["開始"] || !labels["終了"] {
-				t.Errorf("slider aria-labels = %v, want 開始 and 終了", labels)
+			// URL の属性名は問わない（どれを読むかは NewClip.test.ts が new.html と new.ts を突き合わせる）
+			var rest []string
+			for attr, v := range mount.attrs {
+				if strings.HasPrefix(attr, "data-") && attr != "data-start" && attr != "data-end" && attr != "data-title" {
+					rest = append(rest, html.UnescapeString(v))
+				}
+			}
+			if want := tt.form.Get("url"); !slices.Contains(rest, want) {
+				t.Errorf("no data-* attribute of #new-clip holds the URL %q; got %q", want, rest)
 			}
 
-			buttons := find(els, func(e *element) bool { return e.tag == "button" })
-			for _, label := range []string{"5秒戻す", "再生 / 一時停止", "5秒進む",
-				"再生位置を開始にする", "再生位置を終了にする", "この範囲をプレビュー"} {
-				var n int
-				for _, b := range buttons {
-					if strings.Contains(b.text, label) {
-						n++
-						if !b.hidden || b.attrs["type"] != "button" {
-							t.Errorf("button %q should be hidden and type=button: %v hidden=%v", label, b.attrs, b.hidden)
-						}
-					}
-				}
-				if n != 1 {
-					t.Errorf("buttons %q = %d, want 1", label, n)
-				}
+			if strings.Contains(body, "<script>alert") {
+				t.Error("input is not escaped")
 			}
-			for _, id := range []string{"set-start", "set-end", "preview"} {
-				byID(t, els, id)
+			errs := find(els, func(e *element) bool { return hasClass(e, "error") })
+			if tt.error == "" {
+				if len(errs) != 0 {
+					t.Errorf("unexpected error message %q", errs[0].text)
+				}
+			} else if len(errs) != 1 || errs[0].hidden || errs[0].text != tt.error {
+				t.Errorf("error message should be %q", tt.error)
 			}
 
-			var submit []*element
-			for _, b := range buttons {
-				// type を省略した button は submit になる
-				if typ := b.attrs["type"]; !b.inHeader && (typ == "submit" || typ == "") {
-					submit = append(submit, b)
-				}
-				if strings.Contains(b.text, "読み込む") {
-					t.Error("the video loads automatically; no 読み込む button")
-				}
+			noscript := find(els, func(e *element) bool { return e.tag == "noscript" })
+			if len(noscript) != 1 || !strings.Contains(noscript[0].text, "クリップを作るには、JavaScript を有効にしてください。") {
+				t.Error("<noscript> should ask to enable JavaScript")
 			}
-			if len(submit) != 1 || strings.TrimSpace(submit[0].text) != "クリップを作成してリンクを発行" || submit[0].hidden {
-				t.Errorf("submit button should read クリップを作成してリンクを発行")
-			}
-
-			// range.js は new.js より先に読み込む
-			r, n := strings.Index(body, `src="/static/range.js"`), strings.Index(body, `src="/static/new.js"`)
-			if r < 0 || n < 0 || r > n {
-				t.Errorf("range.js (at %d) must be loaded before new.js (at %d)", r, n)
+			// フォームは JS が描く。JS が無効のときに、動かない入力欄を見せない
+			if n := len(find(els, func(e *element) bool { return e.tag == "form" && e.attrs["action"] == "/clips" })); n != 0 {
+				t.Errorf("server-rendered clip forms = %d, want 0", n)
 			}
 		})
+	}
+}
+
+// 画面の JS は、ビルドした web/static/dist を埋め込んで配る。
+func TestPageScripts(t *testing.T) {
+	h, _ := newTestServer(t, fakeResolver{})
+	for page, src := range map[string]string{"/new": "/static/dist/new.js", "/c/abc1234567": "/static/dist/watch.js"} {
+		scripts := find(elements(get(h, page).Body.String()), func(e *element) bool { return e.tag == "script" })
+		if len(scripts) != 1 || scripts[0].attrs["src"] != src || scripts[0].attrs["type"] != "module" {
+			t.Errorf(`%s should load only <script type="module" src="%s">`, page, src)
+		}
+	}
+}
+
+// ビルドを忘れても go build は通るので、ここで気づく。手元ではスキップし、CI では失敗させる。
+func TestBuiltScripts(t *testing.T) {
+	h, _ := newTestServer(t, fakeResolver{})
+	// 共通部分は別のファイルに分かれるので、相対 import もたどる
+	imports := regexp.MustCompile(`(?:from|import)\s*["']\./([^"']+\.js)["']`)
+	queue := []string{"new.js", "watch.js"}
+	seen := map[string]bool{}
+	for len(queue) > 0 {
+		name := queue[0]
+		queue = queue[1:]
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		rec := get(h, "/static/dist/"+name)
+		if rec.Code != http.StatusOK {
+			msg := fmt.Sprintf("GET /static/dist/%s = %d: build the JavaScript first (make js)", name, rec.Code)
+			if os.Getenv("CI") != "" {
+				t.Fatal(msg)
+			}
+			t.Skip(msg)
+		}
+		// module の script は、JavaScript の MIME タイプでないと実行されない
+		if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "javascript") {
+			t.Errorf("%s: Content-Type = %q", name, ct)
+		}
+		for _, m := range imports.FindAllStringSubmatch(rec.Body.String(), -1) {
+			queue = append(queue, m[1])
+		}
 	}
 }
 
