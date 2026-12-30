@@ -4,12 +4,16 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,6 +25,78 @@ type fakeStore struct {
 	created []store.NewClip
 	views   []viewCall
 	viewErr error
+
+	// 一覧。mu は、同時アクセスのテストで呼び出しの記録を守る
+	mu                               sync.Mutex
+	newClips, topClips               []store.ListedClip
+	ranks                            []store.WeeklyRank
+	listed                           []store.ListedClip // ListClipsByID が取り出せるクリップ
+	newErr, topErr, rankErr, byIDErr error
+	newCalls, topCalls, rankCalls    int
+	rankAt                           []time.Time
+	// onRank があれば RankWeekly の中で呼ぶ。call は 1 から数える
+	onRank func(ctx context.Context, call int) error
+}
+
+func (f *fakeStore) ListNewClips(_ context.Context, limit int) ([]store.ListedClip, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.newCalls++
+	if f.newErr != nil {
+		return nil, f.newErr
+	}
+	return slices.Clone(f.newClips[:min(limit, len(f.newClips))]), nil
+}
+
+func (f *fakeStore) ListTopClips(_ context.Context, limit int) ([]store.ListedClip, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.topCalls++
+	if f.topErr != nil {
+		return nil, f.topErr
+	}
+	return slices.Clone(f.topClips[:min(limit, len(f.topClips))]), nil
+}
+
+// RankWeekly は、本物の問い合わせと同じく、中断された ctx ではエラーを返す。
+func (f *fakeStore) RankWeekly(ctx context.Context, at time.Time, limit int) ([]store.WeeklyRank, error) {
+	f.mu.Lock()
+	f.rankCalls++
+	call, hook := f.rankCalls, f.onRank
+	f.rankAt = append(f.rankAt, at)
+	f.mu.Unlock()
+	if hook != nil {
+		if err := hook(ctx, call); err != nil {
+			return nil, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.rankErr != nil {
+		return nil, f.rankErr
+	}
+	return slices.Clone(f.ranks[:min(limit, len(f.ranks))]), nil
+}
+
+// ListClipsByID は本物と同じく、渡した順に返し、無いクリップは飛ばす。
+func (f *fakeStore) ListClipsByID(_ context.Context, ids []string) ([]store.ListedClip, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.byIDErr != nil {
+		return nil, f.byIDErr
+	}
+	var found []store.ListedClip
+	for _, id := range ids {
+		for _, c := range f.listed {
+			if c.ID == id {
+				found = append(found, c)
+			}
+		}
+	}
+	return found, nil
 }
 
 type viewCall struct {
@@ -708,5 +784,375 @@ func TestHeaderDisplayNameLink(t *testing.T) {
 	disabled, _ := newTestServer(t, fakeResolver{})
 	if body := get(disabled, "/").Body.String(); strings.Contains(body, link) {
 		t.Error("display name link shown while login is disabled")
+	}
+}
+
+// listed は一覧に載るクリップを作る。seconds は長さ。
+func listed(id, title string, seconds int, views int64) store.ListedClip {
+	return store.ListedClip{
+		Clip: store.Clip{ID: id, Platform: "youtube", SourceID: "vid-" + id, Title: title,
+			StartSec: 100, EndSec: 100 + seconds, ViewCount: views},
+		AuthorName: "たろう",
+		AuthorTag:  fakeTag,
+	}
+}
+
+// card はトップページの一覧の項目1つ(クリップページへのリンク全体)。
+type card struct {
+	id, inner string
+	// text はタグを空白に置き換えて、空白をまとめた見た目の文字列
+	text string
+}
+
+var (
+	cardPattern     = regexp.MustCompile(`(?s)<a\b[^>]*\bhref="/c/([^"]*)"[^>]*>(.*?)</a>`)
+	anyTagPattern   = regexp.MustCompile(`<[^>]*>`)
+	viewsPattern    = regexp.MustCompile(`(?:^| )((?:週間 ?)?[0-9][0-9.,]*万? ?回再生)`)
+	durationPattern = regexp.MustCompile(`(?:^| )([0-9]+:[0-9]+)(?: |$)`)
+)
+
+func visibleText(fragment string) string {
+	return strings.Join(strings.Fields(html.UnescapeString(anyTagPattern.ReplaceAllString(fragment, " "))), " ")
+}
+
+func cards(body string) []card {
+	var all []card
+	for _, m := range cardPattern.FindAllStringSubmatch(body, -1) {
+		all = append(all, card{id: m[1], inner: m[2], text: visibleText(m[2])})
+	}
+	return all
+}
+
+func cardIDs(body string) []string {
+	var ids []string
+	for _, c := range cards(body) {
+		ids = append(ids, c.id)
+	}
+	return ids
+}
+
+// views は項目の再生数の表記を、空白を除いて返す。
+func (c card) views() string {
+	m := viewsPattern.FindStringSubmatch(c.text)
+	if m == nil {
+		return ""
+	}
+	return strings.ReplaceAll(m[1], " ", "")
+}
+
+func (c card) duration() string {
+	m := durationPattern.FindStringSubmatch(c.text)
+	if m == nil {
+		return ""
+	}
+	return m[1]
+}
+
+// getHome は 200 のトップページの本文を返す。
+func getHome(t *testing.T, h http.Handler, path string) string {
+	t.Helper()
+	rec := get(h, path)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET %s = %d, want 200", path, rec.Code)
+	}
+	return rec.Body.String()
+}
+
+const (
+	emptyMessage       = "まだクリップがありません。"
+	emptyWeeklyMessage = "この7日間に再生されたクリップはまだありません。"
+)
+
+// fillLists は 3 つの一覧にそれぞれ別のクリップを入れる。
+func fillLists(f *fakeStore) {
+	f.newClips = []store.ListedClip{listed("new0000002", "新しい2", 30, 1), listed("new0000001", "新しい1", 30, 9)}
+	f.topClips = []store.ListedClip{listed("top0000002", "人気2", 30, 500), listed("top0000001", "人気1", 30, 20)}
+	f.listed = []store.ListedClip{listed("week000001", "週1", 30, 1000), listed("week000002", "週2", 30, 2000)}
+	f.ranks = []store.WeeklyRank{{ID: "week000002", Views: 8}, {ID: "week000001", Views: 3}}
+}
+
+var tabs = []struct{ sort, label string }{{"weekly", "週間"}, {"views", "総再生"}, {"new", "新着"}}
+
+func TestHomeSort(t *testing.T) {
+	newIDs := []string{"new0000002", "new0000001"}
+	tests := []struct {
+		path, selected string
+		ids, views     []string
+	}{
+		{"/", "new", newIDs, []string{"1回再生", "9回再生"}},
+		{"/?sort=new", "new", newIDs, []string{"1回再生", "9回再生"}},
+		{"/?sort=views", "views", []string{"top0000002", "top0000001"}, []string{"500回再生", "20回再生"}},
+		{"/?sort=weekly", "weekly", []string{"week000002", "week000001"}, []string{"週間8回再生", "週間3回再生"}},
+		{"/?sort=", "new", newIDs, []string{"1回再生", "9回再生"}},
+		{"/?sort=bogus", "new", newIDs, []string{"1回再生", "9回再生"}},
+		{"/?sort=WEEKLY", "new", newIDs, []string{"1回再生", "9回再生"}},
+		{"/?sort=%3Cscript%3E", "new", newIDs, []string{"1回再生", "9回再生"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			h, fs := newTestServer(t, fakeResolver{})
+			fillLists(fs)
+			body := getHome(t, h, tt.path)
+
+			if ids := cardIDs(body); !slices.Equal(ids, tt.ids) {
+				t.Fatalf("cards = %v, want %v", ids, tt.ids)
+			}
+			for i, c := range cards(body) {
+				if got := c.views(); got != tt.views[i] {
+					t.Errorf("card %s views = %q, want %q (text %q)", c.id, got, tt.views[i], c.text)
+				}
+			}
+
+			// 3 つのタブはリンクで、選択中の 1 つだけに aria-current が付く
+			els := elements(body)
+			for _, tab := range tabs {
+				links := find(els, func(e *element) bool { return e.tag == "a" && e.attrs["href"] == "/?sort="+tab.sort })
+				if len(links) != 1 || !strings.Contains(links[0].text, tab.label) || links[0].hidden {
+					t.Fatalf("tab %s: links = %d, want one visible link labelled %s", tab.sort, len(links), tab.label)
+				}
+				want := ""
+				if tab.sort == tt.selected {
+					want = "page"
+				}
+				if got := links[0].attrs["aria-current"]; got != want {
+					t.Errorf("tab %s aria-current = %q, want %q", tab.sort, got, want)
+				}
+			}
+			if n := len(find(els, func(e *element) bool { _, ok := e.attrs["aria-current"]; return ok })); n != 1 {
+				t.Errorf("elements with aria-current = %d, want 1", n)
+			}
+
+			// 選ばれた一覧だけを取得する
+			got := [3]bool{fs.rankCalls > 0, fs.topCalls > 0, fs.newCalls > 0}
+			want := [3]bool{tt.selected == "weekly", tt.selected == "views", tt.selected == "new"}
+			if got != want {
+				t.Errorf("fetched (weekly, views, new) = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestHomeKeepsIntro(t *testing.T) {
+	h, _ := newTestServer(t, fakeResolver{})
+	body := getHome(t, h, "/")
+	for _, want := range []string{"<title>キリトリ</title>", "リンクで共有できます。"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("home missing %q", want)
+		}
+	}
+	if len(find(elements(body), func(e *element) bool {
+		return !e.inHeader && e.tag == "a" && e.attrs["href"] == "/new" && strings.Contains(e.text, "クリップを作る")
+	})) != 1 {
+		t.Error("home should keep the クリップを作る link")
+	}
+}
+
+func TestHomeCard(t *testing.T) {
+	for _, tab := range tabs {
+		t.Run(tab.sort, func(t *testing.T) {
+			h, fs := newTestServer(t, fakeResolver{})
+			c := listed("card000001", "神回の瞬間", 45, 1234)
+			fs.newClips, fs.topClips, fs.listed = []store.ListedClip{c}, []store.ListedClip{c}, []store.ListedClip{c}
+			fs.ranks = []store.WeeklyRank{{ID: c.ID, Views: 56}}
+
+			got := cards(getHome(t, h, "/?sort="+tab.sort))
+			if len(got) != 1 || got[0].id != c.ID {
+				t.Fatalf("cards = %+v, want one linking to /c/%s", got, c.ID)
+			}
+			if !strings.Contains(got[0].text, "神回の瞬間") {
+				t.Errorf("card has no title: %q", got[0].text)
+			}
+			if d := got[0].duration(); d != "0:45" {
+				t.Errorf("duration = %q, want 0:45 (text %q)", d, got[0].text)
+			}
+			want := "1234回再生"
+			if tab.sort == "weekly" {
+				want = "週間56回再生"
+			}
+			if v := got[0].views(); v != want {
+				t.Errorf("views = %q, want %q (text %q)", v, want, got[0].text)
+			}
+			if tight := strings.ReplaceAll(got[0].text, " ", ""); !strings.Contains(tight, "たろう#"+fakeTag) {
+				t.Errorf("card has no たろう#%s: %q", fakeTag, got[0].text)
+			}
+
+			els := elements(got[0].inner)
+			if len(find(els, func(e *element) bool { return e.tag == "bdi" && e.text == "たろう" })) != 1 {
+				t.Error("author name should be wrapped in <bdi>")
+			}
+			if len(find(els, func(e *element) bool { return hasClass(e, "user-tag") && e.text == "#"+fakeTag })) != 1 {
+				t.Error("tag should be in .user-tag")
+			}
+			imgs := find(els, func(e *element) bool { return e.tag == "img" })
+			if len(imgs) != 1 {
+				t.Fatalf("images = %d, want 1", len(imgs))
+			}
+			a := imgs[0].attrs
+			if want := "https://i.ytimg.com/vi/vid-card000001/mqdefault.jpg"; a["src"] != want {
+				t.Errorf("thumbnail = %q, want %q", a["src"], want)
+			}
+			if alt, ok := a["alt"]; !ok || alt != "" || a["loading"] != "lazy" || a["width"] == "" || a["height"] == "" {
+				t.Errorf("thumbnail attributes = %v, want empty alt, loading=lazy, width and height", a)
+			}
+		})
+	}
+}
+
+func TestHomeDuration(t *testing.T) {
+	for seconds, want := range map[int]string{1: "0:01", 9: "0:09", 10: "0:10", 45: "0:45", 59: "0:59", 60: "1:00"} {
+		h, fs := newTestServer(t, fakeResolver{})
+		fs.newClips = []store.ListedClip{listed("len0000001", "長さ", seconds, 0)}
+		got := cards(getHome(t, h, "/"))
+		if len(got) != 1 || got[0].duration() != want {
+			t.Errorf("%d seconds: cards = %+v, want duration %s", seconds, got, want)
+		}
+	}
+}
+
+func TestHomeViewCountFormat(t *testing.T) {
+	tests := []struct {
+		views int
+		want  string
+	}{
+		{0, "0"}, {1, "1"}, {999, "999"}, {1000, "1000"}, {9999, "9999"},
+		{10000, "1万"}, {10999, "1万"}, {11000, "1.1万"}, {12999, "1.2万"},
+		{19999, "1.9万"}, {20000, "2万"}, {99999, "9.9万"}, {100000, "10万"},
+		{123456, "12.3万"}, {100000000, "10000万"},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprint(tt.views), func(t *testing.T) {
+			h, fs := newTestServer(t, fakeResolver{})
+			c := listed("num0000001", "再生数", 30, int64(tt.views))
+			fs.newClips, fs.topClips = []store.ListedClip{c}, []store.ListedClip{c}
+			for _, path := range []string{"/?sort=new", "/?sort=views"} {
+				got := cards(getHome(t, h, path))
+				if len(got) != 1 || got[0].views() != tt.want+"回再生" {
+					t.Errorf("GET %s: cards = %+v, want %s回再生", path, got, tt.want)
+				}
+			}
+		})
+	}
+}
+
+// 週間の再生数も同じ規則で表記し、総再生数ではなく 7 日間の数を出す。
+func TestHomeWeeklyViewCountFormat(t *testing.T) {
+	h, fs := newTestServer(t, fakeResolver{})
+	for _, id := range []string{"a", "b", "c", "d"} {
+		fs.listed = append(fs.listed, listed(id, "週 "+id, 30, 7777777))
+	}
+	fs.ranks = []store.WeeklyRank{{ID: "a", Views: 12999}, {ID: "b", Views: 10000}, {ID: "c", Views: 9999}, {ID: "d", Views: 1}}
+
+	var got []string
+	for _, c := range cards(getHome(t, h, "/?sort=weekly")) {
+		got = append(got, c.views())
+	}
+	want := []string{"週間1.2万回再生", "週間1万回再生", "週間9999回再生", "週間1回再生"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("views = %v, want %v", got, want)
+	}
+}
+
+func TestHomeAtMost24(t *testing.T) {
+	h, fs := newTestServer(t, fakeResolver{})
+	var ids []string
+	for i := range 30 {
+		c := listed(fmt.Sprintf("many%06d", i), "たくさん", 30, int64(100-i))
+		ids = append(ids, c.ID)
+		fs.newClips = append(fs.newClips, c)
+		fs.ranks = append(fs.ranks, store.WeeklyRank{ID: c.ID, Views: 5})
+	}
+	fs.topClips, fs.listed = fs.newClips, fs.newClips
+
+	for _, tab := range tabs {
+		body := getHome(t, h, "/?sort="+tab.sort)
+		if got := cardIDs(body); !slices.Equal(got, ids[:24]) {
+			t.Errorf("%s: %d cards %v, want the first 24", tab.sort, len(got), got)
+		}
+		// ページングは無い
+		if strings.Contains(body, "page=") || strings.Contains(body, "offset=") {
+			t.Errorf("%s: page has pagination links", tab.sort)
+		}
+	}
+}
+
+func TestHomeEmpty(t *testing.T) {
+	check := func(t *testing.T, h http.Handler, path, want, not string) {
+		t.Helper()
+		body := getHome(t, h, path)
+		if !strings.Contains(body, want) || strings.Contains(body, not) {
+			t.Errorf("GET %s: want %q and not %q", path, want, not)
+		}
+		if ids := cardIDs(body); len(ids) != 0 {
+			t.Errorf("GET %s: cards = %v, want none", path, ids)
+		}
+	}
+	h, _ := newTestServer(t, fakeResolver{})
+	check(t, h, "/", emptyMessage, emptyWeeklyMessage)
+	check(t, h, "/?sort=new", emptyMessage, emptyWeeklyMessage)
+	check(t, h, "/?sort=views", emptyMessage, emptyWeeklyMessage)
+	check(t, h, "/?sort=weekly", emptyWeeklyMessage, emptyMessage)
+
+	t.Run("ranked clips are all gone", func(t *testing.T) {
+		h, fs := newTestServer(t, fakeResolver{})
+		fs.ranks = []store.WeeklyRank{{ID: "gone000001", Views: 3}}
+		check(t, h, "/?sort=weekly", emptyWeeklyMessage, emptyMessage)
+	})
+
+	t.Run("not shown with clips", func(t *testing.T) {
+		h, fs := newTestServer(t, fakeResolver{})
+		fillLists(fs)
+		for _, tab := range tabs {
+			body := getHome(t, h, "/?sort="+tab.sort)
+			if strings.Contains(body, emptyMessage) || strings.Contains(body, emptyWeeklyMessage) {
+				t.Errorf("%s: empty message shown with clips", tab.sort)
+			}
+		}
+	})
+}
+
+func TestHomeFetchError(t *testing.T) {
+	boom := errors.New("secret-db-detail")
+	tests := []struct {
+		name, path string
+		set        func(*fakeStore)
+	}{
+		{"new", "/", func(f *fakeStore) { f.newErr = boom }},
+		{"views", "/?sort=views", func(f *fakeStore) { f.topErr = boom }},
+		{"weekly rank", "/?sort=weekly", func(f *fakeStore) { f.rankErr = boom }},
+		{"weekly clips", "/?sort=weekly", func(f *fakeStore) { f.byIDErr = boom }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, fs := newTestServer(t, fakeResolver{})
+			fillLists(fs)
+			tt.set(fs)
+			rec := get(h, tt.path)
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("GET %s = %d, want 500", tt.path, rec.Code)
+			}
+			if strings.Contains(rec.Body.String(), boom.Error()) {
+				t.Error("the error detail must not be shown")
+			}
+		})
+	}
+}
+
+func TestHomeEscapes(t *testing.T) {
+	const title, name = `<script>alert("t")</script>`, `<img src=x onerror=alert(1)>`
+	for _, tab := range tabs {
+		h, fs := newTestServer(t, fakeResolver{})
+		c := listed("esc0000001", title, 30, 1)
+		c.AuthorName = name
+		fs.newClips, fs.topClips, fs.listed = []store.ListedClip{c}, []store.ListedClip{c}, []store.ListedClip{c}
+		fs.ranks = []store.WeeklyRank{{ID: c.ID, Views: 1}}
+
+		body := getHome(t, h, "/?sort="+tab.sort)
+		if strings.Contains(body, "<script>alert") || strings.Contains(body, "<img src=x") {
+			t.Errorf("%s: title or author name is not escaped", tab.sort)
+		}
+		got := cards(body)
+		if len(got) != 1 || !strings.Contains(got[0].text, title) || !strings.Contains(got[0].text, name) {
+			t.Errorf("%s: cards = %+v, want the title and name as text", tab.sort, got)
+		}
 	}
 }
