@@ -283,8 +283,7 @@ type clipCard struct {
 
 // Length はクリップの長さを 分:秒 で返す。
 func (c clipCard) Length() string {
-	n := c.EndSec - c.StartSec
-	return fmt.Sprintf("%d:%02d", n/60, n%60)
+	return formatTimestamp(c.EndSec - c.StartSec)
 }
 
 func (c clipCard) ViewsLabel() string {
@@ -388,10 +387,10 @@ func (s *server) createClip(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusBadRequest, "YouTubeのURLを正しく入力してください。")
 		return
 	}
-	start, err1 := strconv.Atoi(form.Start)
-	end, err2 := strconv.Atoi(form.End)
-	if err1 != nil || err2 != nil || start < 0 {
-		fail(http.StatusBadRequest, "開始・終了は0以上の整数（秒）で入力してください。")
+	start, ok1 := parseTimestamp(form.Start)
+	end, ok2 := parseTimestamp(form.End)
+	if !ok1 || !ok2 {
+		fail(http.StatusBadRequest, "開始と終了は 1:21:32 の形で入力してください。")
 		return
 	}
 	if n := end - start; n < 1 || n > maxClipSeconds {
@@ -435,8 +434,9 @@ func (s *server) createClip(w http.ResponseWriter, r *http.Request) {
 }
 
 type clipPage struct {
-	Clip   store.Clip
-	Length int
+	Clip       store.Clip
+	Start, End string // 区間の表示用
+	Length     int
 }
 
 func (s *server) showClip(w http.ResponseWriter, r *http.Request) {
@@ -450,7 +450,10 @@ func (s *server) showClip(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	s.render(w, r, http.StatusOK, "clip", clipPage{Clip: clip, Length: clip.EndSec - clip.StartSec})
+	s.render(w, r, http.StatusOK, "clip", clipPage{
+		Clip: clip, Start: formatTimestamp(clip.StartSec), End: formatTimestamp(clip.EndSec),
+		Length: clip.EndSec - clip.StartSec,
+	})
 }
 
 func (s *server) recordView(w http.ResponseWriter, r *http.Request) {
